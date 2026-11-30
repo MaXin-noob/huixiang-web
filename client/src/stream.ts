@@ -445,8 +445,8 @@ export class StreamClient {
     }
     const room = new Room({ adaptiveStream: true, dynacast: true });
     this.lkRoom = room;
-    // 同一房间可能有多位主播；主播 identity 形如 p<clientId>_<uid>，只订阅目标主播的轨道
-    const publisherPrefix = `p${streamer}_`;
+    // 同一房间可能有多位主播；主播 identity 形如 p<clientId>（火山 RTC 要求 userId 仅含字母数字@-_.），只订阅目标主播的轨道
+    const publisherId = `p${streamer}`;
     const attach = (track: RemoteTrack) => {
       if (!this.remote) this.remote = new MediaStream();
       if (!this.remote.getTracks().some((t) => t.id === track.mediaStreamTrack.id)) {
@@ -455,20 +455,20 @@ export class StreamClient {
       this.update({ remote: this.remote, remoteStatus: 'live', remoteProvider: 'livekit' });
     };
     room.on(RoomEvent.TrackSubscribed, (track, _publication, participant) => {
-      if (participant.identity.startsWith(publisherPrefix)) attach(track);
+      if (participant.identity === publisherId) attach(track);
     });
     room.on(RoomEvent.Disconnected, () => {
       if (this.lkMode === 'watch') this.update({ remoteStatus: 'failed' });
     });
     room.on(RoomEvent.ParticipantDisconnected, (participant) => {
-      if (this.lkMode === 'watch' && participant.identity.startsWith(publisherPrefix)) {
+      if (this.lkMode === 'watch' && participant.identity === publisherId) {
         this.update({ remoteStatus: 'failed' });
       }
     });
     try {
       await room.connect(res.url, res.token);
       for (const participant of room.remoteParticipants.values()) {
-        if (!participant.identity.startsWith(publisherPrefix)) continue;
+        if (participant.identity !== publisherId) continue;
         for (const publication of participant.trackPublications.values()) {
           if (publication.track) attach(publication.track);
         }

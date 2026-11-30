@@ -781,9 +781,11 @@ class WebSession(
             ?: return LiveKit.TokenResult(false, error = "还没有加入频道", status = 409)
         val own = model.ownClient
             ?: return LiveKit.TokenResult(false, error = "还没有加入频道", status = 409)
-        // identity 前缀区分角色：p 是主播、v 是观众，前端按 p<clientId>_ 只订阅某个人的画面
+        // identity 前缀区分角色：p 是主播、v 是观众，前端按 p<clientId> 只订阅某个人的画面。
+        // 注意：火山 RTC 对 userId 有硬约束——长度 ≤128 字节，且只能含 a-z A-Z 0-9 @ - _ .
+        // 所以这里只用服务端分配的数值 clientId（own.id），不再拼接 TeamSpeak UID（可能含 +/=/ 等非法字符）。
         val role = if (publish) "p" else "v"
-        val identity = "$role${own.id}_${own.uid.ifBlank { own.id.toString() }}"
+        val identity = "$role${own.id}"
         return when (LiveProvider.name) {
             "livekit" -> LiveKit.TokenResult(
                 ok = true,
