@@ -79,8 +79,9 @@ object VolcRtc {
             .putIntMap(privileges)
             .asBytes()
         val signature = hmac(VolcRtcConfig.appKey, body)
-        // 官方实现是 msg 与 signature 直接拼接（都不带长度前缀），再整体 Base64。
-        val content = body + signature
+        // 官方实现里 content = put(msg) + put(signature)，而 ByteBuf.put(byte[]) 会写入
+        // uint16 长度前缀；即 Base64 前的内容是 [len(msg)][msg][len(sig)][sig]，两段都带长度前缀。
+        val content = ByteBuf().putBytes(body).putBytes(signature).asBytes()
         return VERSION + VolcRtcConfig.appId + Base64.getEncoder().encodeToString(content)
     }
 
