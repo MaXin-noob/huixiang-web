@@ -7,6 +7,12 @@
 
 import { Room, RoomEvent, Track, type RemoteTrack } from 'livekit-client';
 import type { LiveKitTokenResult } from './weblive';
+import { CLARITY_PRESETS, type LiveClarity } from './liveClarity';
+import type { VolcSession } from './volcrtc';
+
+export { LIVE_CLARITY_OPTIONS } from './liveClarity';
+export type { LiveClarity } from './liveClarity';
+export { CLARITY_PRESETS } from './liveClarity';
 //
 // 共享是 mesh：每个观众一条 RTCPeerConnection，各发一份。两个人看就是两份上行，五个人就是五份——
 // 手机端也是这么做的，它简单、延迟低，代价是上行随人数线性增长。
@@ -28,6 +34,10 @@ export interface StreamState {
   remote: MediaStream | null;
   remoteStatus: WatchStatus;
   error: string | null;
+  /** 我在用哪家厂商推流（火山画面走 SDK 自带渲染，不是 local MediaStream）。 */
+  sharingProvider: 'livekit' | 'volcengine' | null;
+  /** 我在用哪家厂商看直播。 */
+  remoteProvider: 'livekit' | 'volcengine' | null;
 }
 
 export const initialStreamState: StreamState = {
@@ -39,6 +49,8 @@ export const initialStreamState: StreamState = {
   remote: null,
   remoteStatus: 'idle',
   error: null,
+  sharingProvider: null,
+  remoteProvider: null,
 };
 
 /** 网关推来的一条流事件。字段和 StreamBridge.kt 里 event() 造的一致。 */
@@ -166,6 +178,10 @@ export class StreamClient {
   private lkRoom: Room | null = null;
   /** 这条链路上自己在干什么：推流、观看，或者没在用。 */
   private lkMode: 'publish' | 'watch' | null = null;
+  /** 火山引擎 RTC 的会话（发布或观看），null 表示没在用。 */
+  private volc: VolcSession | null = null;
+  /** 火山引擎 SDK 把画面渲染进来的容器 DOM（发布预览和观看共用）。 */
+  private volcContainer: HTMLElement | null = null;
 
   constructor(opts: {
     send: StreamSender;
@@ -236,21 +252,50 @@ export class StreamClient {
    * 跟上面的 mesh 不同，主播只上行一条流，与观众人数无关；代价是媒体要经过 SFU，部署里得有 LiveKit。
    * 采集失败、拿不到 token、进房失败都会清干净，不留下黑屏或僵尸 Track。
    */
-  async startLiveKit() {
+  async startLiveKit(clarity: LiveClarity = '1080p') {
     if (this.state.sharing || this.starting) return;
-    if (!navigator.mediaDevices?.getDisplayMedia) {
-      this.update({ error: '这个浏览器不支持直播屏幕，换 Chrome 或 Edge' });
-      return;
-    }
     if (!this.liveKitToken) {
-      this.update({ error: '当前部署没有启用网页直播（LiveKit）' });
+      this.update({ error: '当前部署没有启用网页直播' });
       return;
     }
     this.starting = true;
+    let res: LiveKitTokenResult;
+    try {
+      res = await this.liveKitToken(true);
+    } catch (e) {
+      this.starting = false;
+      this.update({ error: `无法获取直播令牌：${e instanceof Error ? e.message : String(e)}` });
+      return;
+    }
+    if (!res.ok) {
+      this.starting = false;
+      this.update({ error: res.error ?? '无法获取直播令牌' });
+      return;
+    }
+    // 火山引擎：SDK 自己采集屏幕并编码，这里不走 getDisplayMedia
+    if (res.provider === 'volcengine') {
+      await this.startVolcPublish(res, clarity);
+      return;
+    }
+    if (!navigator.mediaDevices?.getDisplayMedia) {
+      this.starting = false;
+      this.update({ error: '这个浏览器不支持直播屏幕，换 Chrome 或 Edge' });
+      return;
+    }
+    if (!res.url || !res.token) {
+      this.starting = false;
+      this.update({ error: res.error ?? '无法获取直播令牌' });
+      return;
+    }
+    const preset = CLARITY_PRESETS[clarity] ?? CLARITY_PRESETS['1080p'];
     let stream: MediaStream;
     try {
       stream = await navigator.mediaDevices.getDisplayMedia({
-        video: { frameRate: { max: 30 }, width: { max: 1920 }, height: { max: 1080 } },
+        video: {
+          frameRate: { ideal: 30, max: 30 },
+          width: { ideal: preset.width, max: preset.width },
+          height: { ideal: preset.height, max: preset.height },
+        },
         audio: true,
       });
     } catch (e) {
@@ -265,15 +310,7 @@ export class StreamClient {
     for (const t of stream.getVideoTracks()) {
       t.addEventListener('ended', () => this.stopShare());
     }
-    this.update({ sharing: 2, live: false, viewers: 0, local: stream, error: null });
-
-    const res = await this.liveKitToken(true);
-    if (!res.ok || !res.url || !res.token) {
-      this.lkMode = null;
-      this.stopLocal();
-      this.update({ sharing: null, live: false, viewers: 0, local: null, error: res.error ?? '无法获取直播令牌' });
-      return;
-    }
+    this.update({ sharing: 2, live: false, viewers: 0, local: stream, error: null, sharingProvider: 'livekit' });
 
     const room = new Room({ adaptiveStream: true, dynacast: true });
     this.lkRoom = room;
@@ -292,6 +329,7 @@ export class StreamClient {
         await room.localParticipant.publishTrack(video, {
           source: Track.Source.ScreenShare,
           name: 'screen',
+          videoEncoding: { maxBitrate: preset.maxKbps * 1000, maxFramerate: 30 },
         });
       }
       const audio = stream.getAudioTracks()[0];
@@ -314,9 +352,66 @@ export class StreamClient {
         live: false,
         viewers: 0,
         local: null,
+        sharingProvider: null,
         error: `开始网页直播失败：${e instanceof Error ? e.message : String(e)}`,
       });
     }
+  }
+
+  /** 火山引擎推流：SDK 自己采集屏幕，不需要 getDisplayMedia。 */
+  private async startVolcPublish(res: LiveKitTokenResult, clarity: LiveClarity) {
+    if (!res.appId || !res.token || !res.room || !res.userId) {
+      this.starting = false;
+      this.update({ error: res.error ?? '火山直播参数缺失' });
+      return;
+    }
+    this.lkMode = 'publish';
+    const { VolcSession } = await import('./volcrtc');
+    const volc = new VolcSession({
+      onViewers: (n) => this.update({ viewers: n }),
+      onPublished: () => {
+        this.update({ live: true, error: null });
+        this.liveKitPublishState?.(true);
+      },
+      onError: (msg) => this.log(`volc publish error: ${msg}`),
+      log: this.log,
+    });
+    this.volc = volc;
+    this.update({ sharing: 2, live: false, viewers: 0, local: null, error: null, sharingProvider: 'volcengine' });
+    if (this.volcContainer) volc.attachContainer(this.volcContainer);
+    try {
+      await volc.publish({
+        appId: res.appId,
+        token: res.token,
+        roomId: res.room,
+        userId: res.userId,
+        clarity,
+      });
+      this.starting = false;
+      if (this.volcContainer) volc.attachContainer(this.volcContainer);
+    } catch (e) {
+      this.log(`volc publish failed: ${e}`);
+      if (this.volc === volc) this.volc = null;
+      this.lkMode = null;
+      void volc.stop();
+      this.starting = false;
+      this.update({
+        sharing: null,
+        live: false,
+        viewers: 0,
+        local: null,
+        sharingProvider: null,
+        error: `开始网页直播失败：${e instanceof Error ? e.message : String(e)}`,
+      });
+    }
+  }
+
+  /**
+   * 火山引擎的画面由 SDK 自己渲染进容器 DOM。StreamPanel 把它的 div 挂上来（或卸下 null）。
+   */
+  setVolcContainer(el: HTMLElement | null) {
+    this.volcContainer = el;
+    this.volc?.attachContainer(el);
   }
 
   /**
@@ -330,13 +425,21 @@ export class StreamClient {
     this.stopWatch(true);
     this.watchTo = streamer;
     this.lkMode = 'watch';
-    this.update({ watching: streamer, remote: null, remoteStatus: 'connecting', error: null });
+    this.update({ watching: streamer, remote: null, remoteStatus: 'connecting', error: null, remoteProvider: null });
     if (!this.liveKitToken) {
-      this.failWatch('当前部署没有启用网页直播（LiveKit）');
+      this.failWatch('当前部署没有启用网页直播');
       return;
     }
     const res = await this.liveKitToken(false);
-    if (!res.ok || !res.url || !res.token) {
+    if (!res.ok) {
+      this.failWatch(res.error ?? '无法获取直播令牌');
+      return;
+    }
+    if (res.provider === 'volcengine') {
+      await this.startVolcWatch(streamer, res);
+      return;
+    }
+    if (!res.url || !res.token) {
       this.failWatch(res.error ?? '无法获取直播令牌');
       return;
     }
@@ -349,7 +452,7 @@ export class StreamClient {
       if (!this.remote.getTracks().some((t) => t.id === track.mediaStreamTrack.id)) {
         this.remote.addTrack(track.mediaStreamTrack);
       }
-      this.update({ remote: this.remote, remoteStatus: 'live' });
+      this.update({ remote: this.remote, remoteStatus: 'live', remoteProvider: 'livekit' });
     };
     room.on(RoomEvent.TrackSubscribed, (track, _publication, participant) => {
       if (participant.identity.startsWith(publisherPrefix)) attach(track);
@@ -379,6 +482,40 @@ export class StreamClient {
     }
   }
 
+  /** 火山引擎观看：SDK 订阅主播屏幕流并渲染进容器。 */
+  private async startVolcWatch(streamer: number, res: LiveKitTokenResult) {
+    if (!res.appId || !res.token || !res.room || !res.userId) {
+      this.failWatch(res.error ?? '火山直播参数缺失');
+      return;
+    }
+    const { VolcSession } = await import('./volcrtc');
+    const volc = new VolcSession({
+      onRemoteLive: () => this.update({ remoteStatus: 'live', remoteProvider: 'volcengine', remote: null }),
+      onRemoteEnded: () => {
+        if (this.lkMode === 'watch') this.update({ remoteStatus: 'failed' });
+      },
+      onError: (msg) => this.log(`volc watch error: ${msg}`),
+      log: this.log,
+    });
+    this.volc = volc;
+    this.update({ remoteProvider: 'volcengine' });
+    if (this.volcContainer) volc.attachContainer(this.volcContainer);
+    try {
+      await volc.watch({
+        appId: res.appId,
+        token: res.token,
+        roomId: res.room,
+        userId: res.userId,
+        streamerClientId: streamer,
+      });
+    } catch (e) {
+      this.log(`volc watch failed: ${e}`);
+      if (this.volc === volc) this.volc = null;
+      void volc.stop();
+      this.failWatch(`直播打不开：${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
   /** 当前正在观看的主播 clientId（0 表示没在看），供停止直播事件时自动收尾。 */
   watchingClient(): number {
     return this.state.watching;
@@ -386,6 +523,16 @@ export class StreamClient {
 
   stopShare() {
     if (!this.state.sharing) return;
+    // 火山引擎推流：停 SDK 会话即可，本地没有 MediaStream
+    if (this.volc && this.lkMode === 'publish') {
+      const volc = this.volc;
+      this.volc = null;
+      this.lkMode = null;
+      void volc.stop();
+      this.liveKitPublishState?.(false);
+      this.update({ sharing: null, live: false, viewers: 0, local: null, sharingProvider: null });
+      return;
+    }
     if (this.lkMode === 'publish') {
       this.lkMode = null;
       const room = this.lkRoom;
@@ -393,14 +540,14 @@ export class StreamClient {
       if (room) void room.disconnect();
       this.liveKitPublishState?.(false);
       this.stopLocal();
-      this.update({ sharing: null, live: false, viewers: 0, local: null });
+      this.update({ sharing: null, live: false, viewers: 0, local: null, sharingProvider: null });
       return;
     }
     for (const pc of this.viewers.values()) pc.close();
     this.viewers.clear();
     this.stopLocal();
     this.send({ act: 'stop' });
-    this.update({ sharing: null, live: false, viewers: 0, local: null });
+    this.update({ sharing: null, live: false, viewers: 0, local: null, sharingProvider: null });
   }
 
   private stopLocal() {
@@ -494,6 +641,17 @@ export class StreamClient {
    * 会收到 "already joined this stream"。
    */
   stopWatch(notify = true) {
+    // 火山引擎观看：停 SDK 会话
+    if (this.volc && this.lkMode === 'watch') {
+      const volc = this.volc;
+      this.volc = null;
+      this.lkMode = null;
+      void volc.stop();
+      this.watchTo = 0;
+      this.remote = null;
+      this.update({ watching: 0, remote: null, remoteStatus: 'idle', remoteProvider: null });
+      return;
+    }
     if (this.lkMode === 'watch') {
       this.lkMode = null;
       const room = this.lkRoom;
@@ -501,7 +659,7 @@ export class StreamClient {
       if (room) void room.disconnect();
       this.watchTo = 0;
       this.remote = null;
-      this.update({ watching: 0, remote: null, remoteStatus: 'idle' });
+      this.update({ watching: 0, remote: null, remoteStatus: 'idle', remoteProvider: null });
       return;
     }
     const was = this.state.watching > 0;
@@ -517,7 +675,7 @@ export class StreamClient {
       this.watchPc = null;
     }
     if (notify && was) this.send({ act: 'unwatch' });
-    if (was) this.update({ watching: 0, remote: null, remoteStatus: 'idle' });
+    if (was) this.update({ watching: 0, remote: null, remoteStatus: 'idle', remoteProvider: null });
   }
 
   /** 这条流看不下去了：退回成员列表，用一条 toast 说明，并把服务器那边的登记也撤掉。 */
@@ -610,8 +768,11 @@ export class StreamClient {
         if (this.state.sharing) {
           for (const pc of this.viewers.values()) pc.close();
           this.viewers.clear();
+          void this.volc?.stop();
+          this.volc = null;
+          this.lkMode = null;
           this.stopLocal();
-          this.update({ sharing: null, live: false, viewers: 0, local: null });
+          this.update({ sharing: null, live: false, viewers: 0, local: null, sharingProvider: null });
         }
         break;
       case 'viewer':
@@ -656,8 +817,11 @@ export class StreamClient {
         if (e.what === 'share' || this.state.sharing) {
           for (const pc of this.viewers.values()) pc.close();
           this.viewers.clear();
+          void this.volc?.stop();
+          this.volc = null;
+          this.lkMode = null;
           this.stopLocal();
-          this.update({ sharing: null, live: false, viewers: 0, local: null, error: e.reason ?? '服务器拒绝了这次直播' });
+          this.update({ sharing: null, live: false, viewers: 0, local: null, sharingProvider: null, error: e.reason ?? '服务器拒绝了这次直播' });
         } else {
           // 打不开就把登记撤掉，否则服务器还认为我们在看，下次点同一个人会报 already joined
           this.failWatch(e.reason ?? '直播打不开');
@@ -683,6 +847,9 @@ export class StreamClient {
     this.lkRoom?.disconnect();
     this.lkRoom = null;
     this.lkMode = null;
+    void this.volc?.stop();
+    this.volc = null;
+    this.volcContainer = null;
     this.stopLocal();
     this.watchPending.length = 0;
     this.remote = null;

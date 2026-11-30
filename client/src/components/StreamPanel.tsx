@@ -16,6 +16,8 @@ interface Props {
   ownName: string;
   onStopShare: () => void;
   onStopWatch: () => void;
+  /** 火山引擎的画面由 SDK 渲染进容器，把容器 DOM 交给上层（null 表示卸载）。 */
+  onVolcMount?: (el: HTMLElement | null) => void;
 }
 
 /**
@@ -26,12 +28,17 @@ interface Props {
  *
  * 全屏整的是容器而不是 <video>：视频自己全屏的话工具条就跟着没了，人连「退出」都没得点。
  */
-export default function StreamPanel({ stream, streamerName, ownName, onStopShare, onStopWatch }: Props) {
+export default function StreamPanel({ stream, streamerName, ownName, onStopShare, onStopWatch, onVolcMount }: Props) {
   const stageRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
+  const volcRef = useRef<HTMLDivElement>(null);
   const watching = stream.watching > 0;
   const sharing = stream.sharing !== null;
   const media = watching ? stream.remote : stream.local;
+  // 火山引擎不走 MediaStream：画面由 SDK 渲染进这个容器
+  const volcActive =
+    (sharing && stream.sharingProvider === 'volcengine') ||
+    (watching && stream.remoteProvider === 'volcengine');
   // 自己共享时绝不回声，所以自己这一侧永远静音
   const [muted, setMuted] = useState(sharing);
   const [fullscreen, setFullscreen] = useState(false);
@@ -100,6 +107,13 @@ export default function StreamPanel({ stream, streamerName, ownName, onStopShare
     void play();
   }, [media]);
 
+  // 火山引擎：容器挂载/卸载时通知上层，SDK 才能把画面渲染进来
+  useEffect(() => {
+    if (!volcActive) return;
+    onVolcMount?.(volcRef.current);
+    return () => onVolcMount?.(null);
+  }, [volcActive, onVolcMount]);
+
   if (!watching && !sharing) return null;
 
   const title = watching ? `${streamerName} 的直播` : `${ownName} 的${stream.sharing === 2 ? '屏幕' : '摄像头'}`;
@@ -126,13 +140,17 @@ export default function StreamPanel({ stream, streamerName, ownName, onStopShare
         ref={stageRef}
         style={fullscreen ? undefined : { flex: '0 0 auto', height: stageHeight }}
       >
-        <video
-          ref={videoRef}
-          autoPlay
-          playsInline
-          muted={muted}
-          onDoubleClick={toggleFullscreen}
-        />
+        {volcActive ? (
+          <div className="stream-volc" ref={volcRef} />
+        ) : (
+          <video
+            ref={videoRef}
+            autoPlay
+            playsInline
+            muted={muted}
+            onDoubleClick={toggleFullscreen}
+          />
+        )}
 
         {/* 还没出画面时给一句话，别让人对着一块黑屏猜 */}
         {watching && stream.remoteStatus !== 'live' && (
@@ -154,7 +172,7 @@ export default function StreamPanel({ stream, streamerName, ownName, onStopShare
           >
             {fullscreen ? '退出全屏' : '全屏'}
           </Button>
-          {watching && (
+          {watching && !volcActive && (
             <Button
               htmlType="button"
               className="stream-btn stream-btn-text btn-semi"
