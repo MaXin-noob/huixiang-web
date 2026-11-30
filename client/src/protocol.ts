@@ -445,6 +445,7 @@ const KEY = {
   pokeText: 'huixiang.pokeText',
   volumes: 'huixiang.volumes',
   notify: 'huixiang.notify',
+  liveNotify: 'huixiang.liveNotify',
   accountLogin: 'huixiang.accountLogin',
   agreed: 'huixiang.agreed',
   mutePref: 'huixiang.mutePref',
@@ -586,6 +587,13 @@ export const store = {
   },
   setNotify(v: boolean) {
     localStorage.setItem(KEY.notify, v ? '1' : '0');
+  },
+  /** 开播时是否自动在频道发一条直播提示（默认开启，只有明确设为 '0' 才关闭）。 */
+  liveNotify(): boolean {
+    return localStorage.getItem(KEY.liveNotify) !== '0';
+  },
+  setLiveNotify(v: boolean) {
+    localStorage.setItem(KEY.liveNotify, v ? '1' : '0');
   },
   /**
    * 上次离开时麦克风/扬声器的开关，用于「短暂退出再进入」时恢复（14 天内有效）。

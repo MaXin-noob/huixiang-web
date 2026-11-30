@@ -19,6 +19,11 @@ export interface SharePayload {
   pw?: string;
   /** 网关访问口令（没有则省略） */
   t?: string;
+  /**
+   * 网页直播深链：在普通「进服」参数之外，附带「要看哪个频道、谁的直播」。
+   * ch = 频道 id；from = 主播的 clientId（用于订阅对方 LiveKit 房间）。
+   */
+  live?: { ch: number; from: number };
   v: 1;
 }
 
@@ -76,11 +81,21 @@ export async function decodeShare(token: string): Promise<SharePayload | null> {
     if (!obj || typeof obj !== 'object') return null;
     const p = obj as Partial<SharePayload>;
     if (typeof p.h !== 'string' || !p.h || typeof p.p !== 'number' || !Number.isFinite(p.p)) return null;
+    // 直播深链片段：只有 ch/from 都是正数才认，否则按普通分享链接处理
+    const live =
+      p.live && typeof p.live === 'object'
+      && Number.isFinite((p.live as { ch?: unknown }).ch)
+      && Number.isFinite((p.live as { from?: unknown }).from)
+      && (p.live as { ch: number }).ch > 0
+      && (p.live as { from: number }).from > 0
+        ? { ch: (p.live as { ch: number }).ch, from: (p.live as { from: number }).from }
+        : undefined;
     return {
       h: p.h,
       p: p.p,
       pw: typeof p.pw === 'string' ? p.pw : undefined,
       t: typeof p.t === 'string' ? p.t : undefined,
+      live,
       v: 1,
     };
   } catch {
@@ -91,4 +106,9 @@ export async function decodeShare(token: string): Promise<SharePayload | null> {
 /** 拼成完整分享链接（当前站点 + `#join=`）。 */
 export function buildShareUrl(token: string): string {
   return `${location.origin}${location.pathname}#join=${token}`;
+}
+
+/** 拼成直播深链（当前站点 + `#live=`）。打开后自动进服、进目标频道并订阅该主播。 */
+export function buildLiveUrl(token: string): string {
+  return `${location.origin}${location.pathname}#live=${token}`;
 }

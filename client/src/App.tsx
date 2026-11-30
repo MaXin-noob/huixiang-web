@@ -39,7 +39,7 @@ import { clampGain, DEFAULT_GAIN } from './audio/gain';
 import { TalkingTracker } from './talking';
 import { StreamClient, initialStreamState, type StreamState } from './stream';
 import { fetchLiveKitToken, reportLivePublishing } from './weblive';
-import { buildShareUrl, decodeShare, encodeShare } from './shareLink';
+import { buildLiveUrl, buildShareUrl, decodeShare, encodeShare } from './shareLink';
 import { notifyPermission, notifySupported, requestNotifyPermission, showMessageNotice } from './notify';
 import { playJoinCue, playLeaveCue } from './audio/cues';
 import { diffPresence, type PresenceBaseline } from './presence';
@@ -155,6 +155,16 @@ export default function App() {
   // 网关回调是长生命周期闭包，读不到最新的 notifyOn，用 ref 兜住
   const notifyOnRef = useRef(notifyOn);
   notifyOnRef.current = notifyOn;
+
+  // 开播时是否自动在频道发一条直播提示（默认开）。同样用 ref 供长生命周期回调读取。
+  const [liveNotifyOn, setLiveNotifyOn] = useState(() => store.liveNotify());
+  const liveNotifyOnRef = useRef(liveNotifyOn);
+  liveNotifyOnRef.current = liveNotifyOn;
+  // 最近一次发过开播提示的频道与时间，用于防刷屏、以及停播时判断要不要补一条「已结束」。
+  const liveNoticeRef = useRef<{ channel: number; at: number } | null>(null);
+  // 从 #live= 深链进来时，待自动加入并观看的目标（频道 + 主播 clientId）。
+  const pendingLiveRef = useRef<{ ch: number; from: number } | null>(null);
+  const liveJoinTried = useRef(false);
 
   // 谁在说话：从下行语音帧判出来（服务器那套 talk status 不是每个服务器都发）
   const [voiceTalking, setVoiceTalking] = useState<ReadonlySet<number>>(() => new Set<number>());
@@ -646,6 +656,44 @@ export default function App() {
     setConnecting(false);
   }, [talking]);
 
+  // 生成当前连接的直播深链：进服凭据 + 「看哪个频道、谁在播」，打开者自动进频道并订阅。
+  const makeLiveLink = useCallback(async (channel: number, from: number): Promise<string> => {
+    const c = lastCreds.current;
+    if (!c.host || channel <= 0 || from <= 0) return '';
+    const token = await encodeShare({
+      h: c.host,
+      p: c.port,
+      pw: c.password || undefined,
+      t: c.token || undefined,
+      live: { ch: channel, from },
+      v: 1,
+    });
+    return buildLiveUrl(token);
+  }, []);
+
+  // 开播/下播时在当前频道发一条聊天提示（仅在已连接、开了开关、且同频道 30s 内不重复时发）。
+  const announceLive = useCallback(async (active: boolean) => {
+    const st = stateRef.current;
+    if (!st || st.phase !== 'connected') return;
+    const now = Date.now();
+    if (active) {
+      const channel = st.ownChannel;
+      if (!channel || !liveNotifyOnRef.current) return;
+      const prev = liveNoticeRef.current;
+      if (prev && prev.channel === channel && now - prev.at < 30_000) return;
+      const url = await makeLiveLink(channel, st.ownId);
+      if (!url) return;
+      liveNoticeRef.current = { channel, at: now };
+      gatewayRef.current?.say(`📺 我正在网页直播，点此观看：${url}`, channel);
+    } else {
+      // 停播：只有刚在这个频道发过开播提示（12 小时内）才补一条结束，避免乱发。
+      const prev = liveNoticeRef.current;
+      if (!prev || !prev.at || now - prev.at > 12 * 60 * 60 * 1000) return;
+      gatewayRef.current?.say('📴 网页直播已结束', prev.channel);
+      liveNoticeRef.current = null;
+    }
+  }, [makeLiveLink]);
+
   const doConnect = useCallback(
     async (opts: ConnectOptions, useToken: string) => {
       lastCreds.current = { host: opts.host, port: opts.port, password: opts.password ?? '', token: useToken };
@@ -670,7 +718,10 @@ export default function App() {
           onChange: setStreamState,
           log: (m) => console.info('[stream]', m),
           liveKitToken: (publish) => fetchLiveKitToken(stateRef.current?.fileToken ?? '', publish),
-          liveKitPublishState: (active) => void reportLivePublishing(stateRef.current?.fileToken ?? '', active),
+          liveKitPublishState: (active) => {
+            void reportLivePublishing(stateRef.current?.fileToken ?? '', active);
+            void announceLive(active);
+          },
         });
         g.connect(opts);
       } catch (e) {
@@ -681,7 +732,7 @@ export default function App() {
         }
       }
     },
-    [ensurePlayer, talking, openGateway, account.email, account.username],
+    [ensurePlayer, talking, openGateway, account.email, account.username, announceLive],
   );
 
   const connect = useCallback(
@@ -734,15 +785,16 @@ export default function App() {
     return buildShareUrl(token);
   }, []);
 
-  // 打开分享连接时（URL 带 #join=）自动以「匿名用户」身份进服，无需手动填地址/口令
+  // 打开分享连接时（URL 带 #join=）自动以「匿名用户」身份进服，无需手动填地址/口令；
+  // 带 #live= 时是直播深链，进服后还会自动进目标频道并订阅该主播。
   const inviteHandled = useRef(false);
   useEffect(() => {
     if (!tokenChecked || inviteHandled.current) return;
-    const m = window.location.hash.match(/^#join=(.+)$/);
+    const m = window.location.hash.match(/^#(join|live)=(.+)$/);
     if (!m) return;
     inviteHandled.current = true;
     void (async () => {
-      const payload = await decodeShare(m[1]);
+      const payload = await decodeShare(m[2]);
       if (!payload) {
         setError('分享连接无效或已损坏');
         return;
@@ -754,6 +806,11 @@ export default function App() {
         }
         store.setToken(payload.t);
         setToken(payload.t);
+      }
+      // 记录待观看目标；等连接建立、进入目标频道后再订阅
+      if (payload.live) {
+        pendingLiveRef.current = { ch: payload.live.ch, from: payload.live.from };
+        liveJoinTried.current = false;
       }
       // 用掉就把 hash 去掉，避免刷新重复触发
       window.history.replaceState(null, '', window.location.pathname + window.location.search);
@@ -773,6 +830,24 @@ export default function App() {
       );
     })();
   }, [tokenChecked, tokenNeeded, doConnect]);
+
+  // 从直播深链进来：连上服务器后自动加入目标频道，进入频道后再订阅该主播的直播。
+  useEffect(() => {
+    const p = pendingLiveRef.current;
+    const st = stateRef.current;
+    if (!p || !st || st.phase !== 'connected') return;
+    if (st.ownChannel === p.ch) {
+      pendingLiveRef.current = null;
+      liveJoinTried.current = false;
+      void streamRef.current?.watchLiveKit(p.from);
+      return;
+    }
+    // 只尝试进一次，失败就停在自己原来的频道，不做无意义的重试循环
+    if (!liveJoinTried.current) {
+      liveJoinTried.current = true;
+      gatewayRef.current?.join(p.ch);
+    }
+  }, [state?.ownChannel, state?.phase]);
 
   const accountLogin = useCallback(
     async (email: string, password: string, otp: string) => {
@@ -913,6 +988,15 @@ export default function App() {
       Toast.warning('没有拿到通知权限');
     }
   }, [notifyOn]);
+
+  // 切换「开播时在聊天通知」。纯本地开关，无需浏览器权限。
+  const toggleLiveNotify = useCallback(() => {
+    setLiveNotifyOn((v) => {
+      const next = !v;
+      store.setLiveNotify(next);
+      return next;
+    });
+  }, []);
 
   /**
    * 取一页频道历史：先本地库（快、离线也有），再让网关补一份（换设备、或者本地还没攒到的部分）。
@@ -1208,6 +1292,8 @@ export default function App() {
         notifyOn={notifyOn}
         notifySupported={notifySupported()}
         onToggleNotify={toggleNotify}
+        liveNotifyOn={liveNotifyOn}
+        onToggleLiveNotify={toggleLiveNotify}
         away={state.away}
         awayMessage={state.awayMessage}
         onToggleAway={toggleAway}
@@ -1281,6 +1367,8 @@ export default function App() {
     webLive,
     notifyOn,
     toggleNotify,
+    liveNotifyOn,
+    toggleLiveNotify,
     toggleAway,
     setAwayMessage,
     connect,
