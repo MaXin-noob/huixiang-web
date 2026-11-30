@@ -193,6 +193,10 @@ interface Props {
   notifySupported?: boolean;
   /** 切换桌面通知（打开时会申请浏览器权限）。 */
   onToggleNotify?: () => void;
+  /** 开播时是否自动在当前频道发一条直播提示（含观看链接）。 */
+  liveNotifyOn?: boolean;
+  /** 切换开播聊天提示。 */
+  onToggleLiveNotify?: () => void;
   /** 串流状态：自己在共享什么 / 正在看谁。 */
   stream?: StreamState;
   /** 网页直播（LiveKit）里正在播的人，用来点亮成员行的「直播中」。 */
@@ -463,6 +467,8 @@ export default function ServerHome(props: Props) {
     notifyOn = false,
     notifySupported = false,
     onToggleNotify,
+    liveNotifyOn = true,
+    onToggleLiveNotify,
     stream = initialStreamState,
     webLive = [],
     onShareScreen,
@@ -1806,6 +1812,18 @@ export default function ServerHome(props: Props) {
           {!notifySupported && (
             <div className="sh-set-hint">当前浏览器不支持桌面通知（需要 HTTPS 或 localhost 打开）。</div>
           )}
+
+          <div className="sh-set-row">
+            <div className="sh-set-row-text">
+              <div className="sh-set-label">开播时在聊天通知</div>
+              <div className="sh-set-desc">开始网页直播后，自动在当前频道发一条带观看链接的消息，方便其他客户端的人点开观看。</div>
+            </div>
+            <Switch
+              checked={liveNotifyOn}
+              onChange={() => onToggleLiveNotify?.()}
+              aria-label="开播时在聊天通知"
+            />
+          </div>
 
           <div className="files-sub">戳一戳</div>
           <div className="sh-set-row">
