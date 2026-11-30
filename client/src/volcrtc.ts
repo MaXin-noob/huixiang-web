@@ -58,7 +58,7 @@ export class VolcSession {
   private role: 'publish' | 'watch' | null = null;
   private container: HTMLElement | null = null;
   /** 观众侧：主播身份前缀，例如 p12_。 */
-  private publisherPrefix = '';
+  private publisherId = '';
   /** 观众侧：已订阅/正在播放的主播 userId。 */
   private remoteUserId: string | null = null;
   private disposed = false;
@@ -154,11 +154,11 @@ export class VolcSession {
     const engine = VERTC.createEngine(cfg.appId);
     this.engine = engine;
     this.role = 'watch';
-    this.publisherPrefix = `p${cfg.streamerClientId}_`;
+    this.publisherId = `p${cfg.streamerClientId}`;
     this.wireError();
 
     const tryPlay = async (userId: string) => {
-      if (!userId.startsWith(this.publisherPrefix)) return;
+      if (userId !== this.publisherId) return;
       if (this.remoteUserId === userId) return;
       this.remoteUserId = userId;
       try {
