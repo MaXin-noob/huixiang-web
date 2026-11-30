@@ -51,7 +51,7 @@ import {
   IconHistory,
 } from '@douyinfe/semi-icons';
 import StreamPanel from './StreamPanel';
-import { initialStreamState, type StreamState } from '../stream';
+import { initialStreamState, LIVE_CLARITY_OPTIONS, type LiveClarity, type StreamState } from '../stream';
 import type { PingSample } from '../pingStats';
 import {
   eachMember,
@@ -203,10 +203,12 @@ interface Props {
   webLive?: WebLivePublisher[];
   /** 开始共享屏幕。 */
   onShareScreen?: () => void;
-  /** 用 LiveKit 发起网页直播（主播只上行一路，适合人多时）。 */
-  onShareLive?: () => void;
+  /** 用网页直播开播（主播只上行一路，适合人多时）。带清晰度档位。 */
+  onShareLive?: (clarity: LiveClarity) => void;
   /** 停止自己的共享。 */
   onStopShare?: () => void;
+  /** 火山引擎画面容器挂载回调（SDK 渲染用）。 */
+  onVolcMount?: (el: HTMLElement | null) => void;
   /** 观看某个成员的直播。 */
   onWatch?: (clientId: number) => void;
   /** 停止观看。 */
@@ -474,6 +476,7 @@ export default function ServerHome(props: Props) {
     onShareScreen,
     onShareLive,
     onStopShare,
+    onVolcMount,
     onWatch,
     onStopWatch,
     onCreateChannel,
@@ -499,6 +502,9 @@ export default function ServerHome(props: Props) {
   const [moreOpen, setMoreOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [shareUrl, setShareUrl] = useState('');
+  // 网页直播开播前的清晰度选择弹窗
+  const [liveConfirmOpen, setLiveConfirmOpen] = useState(false);
+  const [liveClarity, setLiveClarity] = useState<LiveClarity>('1080p');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [nicknameDraft, setNicknameDraft] = useState('');
   const [awayMsgDraft, setAwayMsgDraft] = useState('');
@@ -1907,16 +1913,8 @@ export default function ServerHome(props: Props) {
                 { node: 'item' as const, name: '共享屏幕 - WebRTC（点对点）', onClick: () => onShareScreen?.() },
                 {
                   node: 'item' as const,
-                  name: '共享屏幕 - 网页直播（LiveKit）',
-                  onClick: () => {
-                    Modal.confirm({
-                      title: '开启网页直播',
-                      content: '该功能仅限浏览器用户使用，原生 TeamSpeak 客户端无法观看。是否继续？',
-                      okText: '继续',
-                      cancelText: '取消',
-                      onOk: () => onShareLive?.(),
-                    });
-                  },
+                  name: '共享屏幕 - 网页直播',
+                  onClick: () => setLiveConfirmOpen(true),
                 },
                 ...(stream.sharing !== null
                   ? [
@@ -1982,6 +1980,32 @@ export default function ServerHome(props: Props) {
           </div>
         </header>
 
+        <Modal
+          title="开启网页直播"
+          visible={liveConfirmOpen}
+          onCancel={() => setLiveConfirmOpen(false)}
+          onOk={() => {
+            const clarity = liveClarity;
+            setLiveConfirmOpen(false);
+            onShareLive?.(clarity);
+          }}
+          okText="开始直播"
+          cancelText="取消"
+        >
+          <div className="sh-set-hint" style={{ marginBottom: 12 }}>
+            该功能仅限浏览器用户观看，原生 TeamSpeak 客户端无法观看。
+            2K 档位需要主播端上行带宽约 8–12 Mbps。
+          </div>
+          <div style={{ marginBottom: 8, fontWeight: 500 }}>清晰度</div>
+          <RadioGroup value={liveClarity} onChange={(e) => setLiveClarity(e.target.value as LiveClarity)}>
+            {LIVE_CLARITY_OPTIONS.map((opt) => (
+              <Radio key={opt.value} value={opt.value}>
+                {opt.label}
+              </Radio>
+            ))}
+          </RadioGroup>
+        </Modal>
+
         {(stream.watching > 0 || stream.sharing !== null) && (
           <StreamPanel
             stream={stream}
@@ -1993,6 +2017,7 @@ export default function ServerHome(props: Props) {
             ownName={state.nickname}
             onStopShare={() => onStopShare?.()}
             onStopWatch={() => onStopWatch?.()}
+            onVolcMount={onVolcMount}
           />
         )}
 

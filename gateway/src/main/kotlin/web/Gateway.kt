@@ -206,6 +206,12 @@ fun main() {
     val host = System.getenv("HOST")?.takeIf { it.isNotBlank() } ?: "127.0.0.1"
     val dist = File(System.getenv("WEB_DIST") ?: "web/client/dist")
     val access = Access.fromEnvironment()
+    // 直播厂商互斥校验：两套密钥同时出现、或 LIVE_PROVIDER 与实际配置不一致，直接拒绝启动。
+    LiveProvider.validate()
+    when {
+        LiveProvider.enabled -> log.info("Live provider: ${LiveProvider.name}")
+        else -> log.info("Live provider: 未配置（网页直播不可用，可只配 LIVEKIT_* 或 VOLC_RTC_* 之一）")
+    }
     log.info("Listening on $host:$port, serving ${dist.absolutePath} ${if (dist.isDirectory) "" else "(not built yet: run npm run build in web/client)"}")
     when {
         access.token == null -> log.warn("ACCESS_TOKEN is not set: anyone who finds this address can connect through it")
@@ -249,8 +255,9 @@ fun Application.gateway(dist: File, access: Access, history: ChannelHistory) {
         get("/healthz") { call.respondText("ok") }
 
         /**
-         * Web-only 直播：给这个标签页签一个只能进「本频道房间」的 LiveKit JWT。
-         * API secret 只在服务端，浏览器拿不到；观众和主播拿到的 token 权限不同（canPublish）。
+         * Web-only 直播：给这个标签页签一个只能进「本频道房间」的直播 token（厂商由 LIVE_PROVIDER 决定）。
+         * LiveKit 返回 wss 地址 + JWT；火山引擎返回 appId + roomId + userId + AccessToken。
+         * 密钥都只在服务端；观众和主播拿到的权限不同（主播可发布）。
          */
         post("/rtc/token") {
             if (!access.originAllowed(call)) {
@@ -271,9 +278,16 @@ fun Application.gateway(dist: File, access: Access, history: ChannelHistory) {
             } catch (_: Exception) {
                 null
             }
-            val result = session.liveKitToken(body?.get("publish") == true)
+            val result = session.liveToken(body?.get("publish") == true)
             val json = if (result.ok) {
-                Json.write(mapOf("ok" to true, "url" to result.url, "token" to result.token))
+                // provider 决定前端用哪套 SDK：livekit 给 url，volcengine 给 appId/room/userId。
+                val payload = linkedMapOf<String, Any?>("ok" to true, "provider" to result.provider)
+                result.url?.let { payload["url"] = it }
+                result.appId?.let { payload["appId"] = it }
+                result.room?.let { payload["room"] = it }
+                result.userId?.let { payload["userId"] = it }
+                payload["token"] = result.token
+                Json.write(payload)
             } else {
                 Json.write(mapOf("ok" to false, "error" to result.error))
             }

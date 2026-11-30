@@ -769,10 +769,10 @@ class WebSession(
         sink.text(json)
     }
 
-    /** 页面要一个进房 token；publish=true 是主播，false 是观众。 */
-    fun liveKitToken(publish: Boolean): LiveKit.TokenResult {
-        if (!LiveKitConfig.enabled) {
-            return LiveKit.TokenResult(false, error = "网关没有配置 LiveKit", status = 503)
+    /** 页面要一个进房 token；publish=true 是主播，false 是观众。厂商由 LiveProvider 决定。 */
+    fun liveToken(publish: Boolean): LiveKit.TokenResult {
+        if (!LiveProvider.enabled) {
+            return LiveKit.TokenResult(false, error = "网关没有配置直播厂商", status = 503)
         }
         if (phase != Phase.CONNECTED) {
             return LiveKit.TokenResult(false, error = "还没有连上服务器", status = 409)
@@ -784,16 +784,28 @@ class WebSession(
         // identity 前缀区分角色：p 是主播、v 是观众，前端按 p<clientId>_ 只订阅某个人的画面
         val role = if (publish) "p" else "v"
         val identity = "$role${own.id}_${own.uid.ifBlank { own.id.toString() }}"
-        return LiveKit.TokenResult(
-            ok = true,
-            url = LiveKitConfig.url,
-            token = LiveKit.sign(identity, own.nickname, room, publish),
-        )
+        return when (LiveProvider.name) {
+            "livekit" -> LiveKit.TokenResult(
+                ok = true,
+                provider = "livekit",
+                url = LiveKitConfig.url,
+                token = LiveKit.sign(identity, own.nickname, room, publish),
+            )
+            "volcengine" -> LiveKit.TokenResult(
+                ok = true,
+                provider = "volcengine",
+                appId = VolcRtcConfig.appId,
+                room = room,
+                userId = identity,
+                token = VolcRtc.generate(room, identity, 6 * 3600, canPublish = publish),
+            )
+            else -> LiveKit.TokenResult(false, error = "未知的直播厂商", status = 503)
+        }
     }
 
     /** 主播开始推流：登记并广播给同频道。返回 null 表示成功。 */
     fun webLiveStart(): String? {
-        if (!LiveKitConfig.enabled) return "网关没有配置 LiveKit"
+        if (!LiveProvider.enabled) return "网关没有配置直播厂商"
         val room = liveRoomKey()?.takeIf { it.isNotEmpty() } ?: return "还没有加入频道"
         val own = model.ownClient ?: return "还没有加入频道"
         LiveKit.add(room, LiveKit.Publisher(own.id, own.nickname, own.uid))

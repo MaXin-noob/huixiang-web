@@ -2607,6 +2607,21 @@ body {
   background: #0d0f14;
 }
 
+/* 火山引擎 SDK 把 <video> 渲染进这个容器；容器本身铺满舞台 */
+.stream-stage .stream-volc {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  background: #0d0f14;
+}
+
+.stream-stage .stream-volc video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
 .stream-bar {
   position: absolute;
   top: 10px;

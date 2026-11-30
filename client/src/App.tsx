@@ -37,7 +37,7 @@ import { forgetAccount, rememberAccount, removeAccountAvatar, uploadAccountAvata
 import { appendLine, loadPage, mergeLines, serverKey } from './chatHistory';
 import { clampGain, DEFAULT_GAIN } from './audio/gain';
 import { TalkingTracker } from './talking';
-import { StreamClient, initialStreamState, type StreamState } from './stream';
+import { StreamClient, initialStreamState, type StreamState, type LiveClarity } from './stream';
 import { fetchLiveKitToken, reportLivePublishing } from './weblive';
 import { buildLiveUrl, buildShareUrl, decodeShare, encodeShare } from './shareLink';
 import { notifyPermission, notifySupported, requestNotifyPermission, showMessageNotice } from './notify';
@@ -1177,8 +1177,12 @@ export default function App() {
     void streamRef.current?.startScreen();
   }, []);
 
-  const shareLive = useCallback(() => {
-    void streamRef.current?.startLiveKit();
+  const shareLive = useCallback((clarity: LiveClarity) => {
+    void streamRef.current?.startLiveKit(clarity);
+  }, []);
+
+  const mountVolc = useCallback((el: HTMLElement | null) => {
+    streamRef.current?.setVolcContainer(el);
   }, []);
 
   const stopShare = useCallback(() => streamRef.current?.stopShare(), []);
@@ -1316,6 +1320,7 @@ export default function App() {
         onShareScreen={shareScreen}
         onShareLive={shareLive}
         onStopShare={stopShare}
+        onVolcMount={mountVolc}
         onWatch={watchStream}
         onStopWatch={stopWatch}
         onCreateChannel={createChannel}
@@ -1388,6 +1393,7 @@ export default function App() {
     reconnectSame,
     shareScreen,
     shareLive,
+    mountVolc,
     stopShare,
     watchStream,
     stopWatch,

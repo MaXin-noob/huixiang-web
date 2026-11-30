@@ -35,7 +35,15 @@ object LiveKit {
 
     data class TokenResult(
         val ok: Boolean,
+        /** 实际生效的直播厂商：livekit 或 volcengine。前端据此选择 SDK。 */
+        val provider: String? = null,
+        /** LiveKit 用：浏览器要连的 wss 地址。 */
         val url: String? = null,
+        /** 火山引擎用：建引擎的 AppID。 */
+        val appId: String? = null,
+        /** 火山引擎用：进房要带的 roomId（与签名时一致）和 userId（身份）。 */
+        val room: String? = null,
+        val userId: String? = null,
         val token: String? = null,
         val error: String? = null,
         val status: Int = 200,
