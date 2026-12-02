@@ -787,49 +787,71 @@ export default function App() {
 
   // 打开分享连接时（URL 带 #join=）自动以「匿名用户」身份进服，无需手动填地址/口令；
   // 带 #live= 时是直播深链，进服后还会自动进目标频道并订阅该主播。
-  const inviteHandled = useRef(false);
-  useEffect(() => {
-    if (!tokenChecked || inviteHandled.current) return;
-    const m = window.location.hash.match(/^#(join|live)=(.+)$/);
+  // 关键：不仅首次加载要处理，页内点击聊天里的链接（只改 hash、不刷新）也要能生效，
+  // 否则用户点聊天里的直播链接会「没反应」打不开。
+  const handleShareLink = useCallback(async (rawHash: string) => {
+    const m = rawHash.match(/^#(join|live)=(.+)$/);
     if (!m) return;
-    inviteHandled.current = true;
-    void (async () => {
-      const payload = await decodeShare(m[2]);
-      if (!payload) {
-        setError('分享连接无效或已损坏');
+    const clearHash = () => window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    const payload = await decodeShare(m[2]);
+    if (!payload) {
+      setError('分享连接无效或已损坏');
+      clearHash();
+      return;
+    }
+    // 已经在同一服务器里：不要重连、也不要把已登录账号踢成游客，直接切到目标频道/直播。
+    const st = stateRef.current;
+    const currentHost = (lastCreds.current.host || '').toLowerCase();
+    if (payload.live && st && st.phase === 'connected' && currentHost && currentHost === payload.h.toLowerCase()) {
+      liveJoinTried.current = false;
+      if (st.ownChannel === payload.live.ch) {
+        void streamRef.current?.watchLiveKit(payload.live.from);
+      } else {
+        pendingLiveRef.current = { ch: payload.live.ch, from: payload.live.from };
+        gatewayRef.current?.join(payload.live.ch);
+      }
+      clearHash();
+      return;
+    }
+    // 否则按分享链接走「匿名进服」流程。
+    if (tokenNeeded) {
+      if (!payload.t) {
+        setError('分享连接缺少网关口令，无法进入');
+        clearHash();
         return;
       }
-      if (tokenNeeded) {
-        if (!payload.t) {
-          setError('分享连接缺少网关口令，无法进入');
-          return;
-        }
-        store.setToken(payload.t);
-        setToken(payload.t);
-      }
-      // 记录待观看目标；等连接建立、进入目标频道后再订阅
-      if (payload.live) {
-        pendingLiveRef.current = { ch: payload.live.ch, from: payload.live.from };
-        liveJoinTried.current = false;
-      }
-      // 用掉就把 hash 去掉，避免刷新重复触发
-      window.history.replaceState(null, '', window.location.pathname + window.location.search);
-      // 匿名进入也是纯游客：退出当前账号并使用独立游客身份。
-      await forgetAccount();
-      gatewayRef.current?.accountLogout();
-      void doConnect(
-        {
-          host: payload.h,
-          port: payload.p,
-          nickname: '匿名用户',
-          password: payload.pw ?? '',
-          identity: store.guestIdentity(),
-          guest: true,
-        },
-        tokenNeeded ? payload.t ?? '' : '',
-      );
-    })();
-  }, [tokenChecked, tokenNeeded, doConnect]);
+      store.setToken(payload.t);
+      setToken(payload.t);
+    }
+    if (payload.live) {
+      pendingLiveRef.current = { ch: payload.live.ch, from: payload.live.from };
+      liveJoinTried.current = false;
+    }
+    clearHash();
+    await forgetAccount();
+    gatewayRef.current?.accountLogout();
+    // 身份置空 => 交给服务器为「这一次连接」生成全新身份，天然每标签唯一，
+    // 不会因为共享 localStorage 的游客身份而在多标签间触发「too many clones」。
+    void doConnect(
+      {
+        host: payload.h,
+        port: payload.p,
+        nickname: '匿名用户',
+        password: payload.pw ?? '',
+        identity: null,
+        guest: true,
+      },
+      tokenNeeded ? payload.t ?? '' : '',
+    );
+  }, [tokenNeeded, doConnect]);
+
+  useEffect(() => {
+    if (!tokenChecked) return;
+    void handleShareLink(window.location.hash);
+    const onHash = () => { void handleShareLink(window.location.hash); };
+    window.addEventListener('hashchange', onHash);
+    return () => window.removeEventListener('hashchange', onHash);
+  }, [tokenChecked, handleShareLink]);
 
   // 从直播深链进来：连上服务器后自动加入目标频道，进入频道后再订阅该主播的直播。
   useEffect(() => {

@@ -182,6 +182,8 @@ export class StreamClient {
   private volc: VolcSession | null = null;
   /** 火山引擎 SDK 把画面渲染进来的容器 DOM（发布预览和观看共用）。 */
   private volcContainer: HTMLElement | null = null;
+  /** 观看超时定时器：主播没在播时避免界面永远卡在「正在连接…」。 */
+  private watchTimer: number | null = null;
 
   constructor(opts: {
     send: StreamSender;
@@ -206,6 +208,23 @@ export class StreamClient {
   private update(patch: Partial<StreamState>) {
     this.state = { ...this.state, ...patch };
     this.onChange(this.state);
+  }
+
+  private clearWatchTimer() {
+    if (this.watchTimer !== null) {
+      window.clearTimeout(this.watchTimer);
+      this.watchTimer = null;
+    }
+  }
+
+  /** 开个 8 秒兜底：若到时还在 connecting（主播没开播/房间没人推流），提示失败而不是一直转圈。 */
+  private armWatchTimeout() {
+    this.clearWatchTimer();
+    this.watchTimer = window.setTimeout(() => {
+      if (this.lkMode === 'watch' && this.state.remoteStatus === 'connecting') {
+        this.failWatch('主播当前未在直播（或网络未连通）');
+      }
+    }, 8000);
   }
 
   // ====== 共享 ======
@@ -426,6 +445,7 @@ export class StreamClient {
     this.watchTo = streamer;
     this.lkMode = 'watch';
     this.update({ watching: streamer, remote: null, remoteStatus: 'connecting', error: null, remoteProvider: null });
+    this.armWatchTimeout();
     if (!this.liveKitToken) {
       this.failWatch('当前部署没有启用网页直播');
       return;
@@ -453,6 +473,7 @@ export class StreamClient {
         this.remote.addTrack(track.mediaStreamTrack);
       }
       this.update({ remote: this.remote, remoteStatus: 'live', remoteProvider: 'livekit' });
+      this.clearWatchTimer();
     };
     room.on(RoomEvent.TrackSubscribed, (track, _publication, participant) => {
       if (participant.identity === publisherId) attach(track);
@@ -490,7 +511,10 @@ export class StreamClient {
     }
     const { VolcSession } = await import('./volcrtc');
     const volc = new VolcSession({
-      onRemoteLive: () => this.update({ remoteStatus: 'live', remoteProvider: 'volcengine', remote: null }),
+      onRemoteLive: () => {
+        this.clearWatchTimer();
+        this.update({ remoteStatus: 'live', remoteProvider: 'volcengine', remote: null });
+      },
       onRemoteEnded: () => {
         if (this.lkMode === 'watch') this.update({ remoteStatus: 'failed' });
       },
@@ -641,6 +665,7 @@ export class StreamClient {
    * 会收到 "already joined this stream"。
    */
   stopWatch(notify = true) {
+    this.clearWatchTimer();
     // 火山引擎观看：停 SDK 会话
     if (this.volc && this.lkMode === 'watch') {
       const volc = this.volc;
