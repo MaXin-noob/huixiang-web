@@ -941,6 +941,26 @@ body {
   line-height: 1.5;
 }
 
+/* 登录失败的常驻提示条：比 Toast 显眼、不会自动消失，红底浅框 */
+.login-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 10px 0 2px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(245, 63, 63, 0.08);
+  border: 1px solid rgba(245, 63, 63, 0.28);
+  color: var(--danger);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.login-error .semi-icon {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+
 .field-link {
   align-self: flex-start;
   display: inline-flex;

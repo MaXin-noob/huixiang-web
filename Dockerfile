@@ -34,4 +34,9 @@ ENV WEB_DIST=/app/static
 ENV LOG_LEVEL=INFO
 
 EXPOSE 8080
+# 健康检查：连本机 /ws 走一遍鉴权握手（收到 {"t":"ready"} 才算健康）。
+# 纯端口探活会被「进程没崩但会话卡死」的假死状态骗过，这里用真实业务链路判断。
+HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
+  CMD ["java", "-cp", "/app/lib/*", "web.HealthCheckKt"]
+
 ENTRYPOINT ["/app/bin/webgateway"]

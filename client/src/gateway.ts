@@ -235,7 +235,11 @@ export class Gateway {
         this.stopPing();
         if (!settled) {
           settled = true;
-          const why = e.code === 1008 ? '网关访问口令不正确，请核对后重试' : e.reason || `连接关闭 ${e.code}`;
+          const why = e.code === 1008
+            ? '网关访问口令不正确，请核对后重试'
+            : (e.code === 1006 || e.code === 1011 || e.code === 1015)
+              ? '与网关的连接中断了（网关可能无响应），请稍后重试'
+              : e.reason || `连接关闭 ${e.code}`;
           const err = new Error(why) as Error & { code?: number };
           // 带上关闭码，调用方据此判断「这次失败 onClose 是否已经报过」，避免重复提示
           err.code = e.code;
