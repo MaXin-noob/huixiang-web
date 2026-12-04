@@ -600,6 +600,7 @@ export default function App() {
           setCloudChat(null);
           setCloudNotice(null);
           if (code === 1008) setError('网关访问口令不正确，请核对后重试');
+          else if (code !== 1000 && code !== 1005 && code !== 1001) setError('与网关的连接已断开（可能网关无响应），请刷新页面重试');
         },
       });
       gatewayRef.current = g;

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Checkbox, Input, Tabs, Toast } from '@douyinfe/semi-ui';
 import { showError } from '../feedback';
-import { IconGlobe, IconKey, IconLock, IconServer, IconUser } from '@douyinfe/semi-icons';
+import { IconAlertCircle, IconGlobe, IconKey, IconLock, IconServer, IconUser } from '@douyinfe/semi-icons';
 import { accountErrorText } from '../account';
 import {
   effectiveNickname,
@@ -181,6 +181,8 @@ export default function ConnectPage({
   const [otp, setOtp] = useState('');
   const [showOtp, setShowOtp] = useState(false);
   const [showAccountPassword, setShowAccountPassword] = useState(false);
+  // 登录失败时在页面上常驻显示的提示（Toast 只有 4 秒，很容易错过，用户反馈「什么都没看到」）
+  const [loginError, setLoginError] = useState<string | null>(null);
   const [agreed, setAgreedState] = useState(() => store.agreed());
   const setAgreed = (next: boolean) => {
     setAgreedState(next);
@@ -260,6 +262,7 @@ export default function ConnectPage({
     }
     if (lastError.current === error) return;
     lastError.current = error;
+    setLoginError(error); // 常驻显示，用户能一直看到失败原因
     showError({ content: error, duration: 4 });
     onDismissError();
   }, [error, onDismissError]);
@@ -273,6 +276,7 @@ export default function ConnectPage({
     }
     if (lastAccountError.current === account.error) return;
     lastAccountError.current = account.error;
+    setLoginError(accountErrorText(account.error));
     showError({ content: accountErrorText(account.error), duration: 4 });
   }, [account.error]);
 
@@ -307,6 +311,7 @@ export default function ConnectPage({
   const submit = () => {
     if (!parsed || !canConnect) return;
     lastError.current = null;
+    setLoginError(null);
     onConnect({
       host: parsed.host,
       port: parsed.port,
@@ -332,6 +337,7 @@ export default function ConnectPage({
       loggingInRef.current = false;
       setLoggingIn(false);
       closeLoginToast();
+      if (signedIn) setLoginError(null); // 登录成功后清掉旧的失败提示
     }
   }, [signedIn, account, error]);
 
@@ -343,6 +349,7 @@ export default function ConnectPage({
     if (!canLogin) return;
     lastAccountError.current = null;
     lastError.current = null;
+    setLoginError(null);
     loggingInRef.current = true;
     setLoggingIn(true);
     Toast.info({ id: 'login-pending', content: '正在登录…', duration: 10 });
@@ -351,6 +358,7 @@ export default function ConnectPage({
       if (!loggingInRef.current) return;
       loggingInRef.current = false;
       setLoggingIn(false);
+      setLoginError('登录超时：网关没有响应，请稍后重试或刷新页面');
       closeLoginToast();
     }, 15000);
     onAccountLogin(accountEmail.trim(), accountPassword, otp.trim());
@@ -674,6 +682,13 @@ export default function ConnectPage({
                   {connecting ? '正在连接…' : '以游客身份进入'}
                 </Button>
               </>
+            )}
+
+            {loginError && (
+              <div className="login-error" role="alert">
+                <IconAlertCircle size="small" />
+                <span>{loginError}</span>
+              </div>
             )}
 
             <Checkbox

@@ -378,18 +378,18 @@ class WebSession(
     fun accountRemoveAvatar(): String? = account.removeAvatar()
 
     fun leave() {
-        webLiveStop()
-        val c = client ?: run {
-            voiceIdentityForClient = null
-            serverKey = ""
-            return
-        }
+        // 收尾过程中任何一步抛异常（历史上是 FileTransfer.onDisconnected 在连接已断开时抛
+        // "The connection closed"，栈经 leave()→close()→Gateway finally 冒出来），都不能让
+        // 剩下的清理（phase 复位、字段清空）被跳过——否则会留下一个「端口还开着、会话却卡住」的假死会话。
+        runCatching { webLiveStop() }
+        val c = client
         client = null
         voiceIdentityForClient = null
-        streams.reset()
-        c.close()
-        ft?.onDisconnected()
+        runCatching { streams.reset() }
+        if (c != null) runCatching { c.close() }
+        val transfer = ft
         ft = null
+        if (transfer != null) runCatching { transfer.onDisconnected() }
         serverKey = ""
         phase = Phase.IDLE
         error = null
@@ -1002,16 +1002,18 @@ class WebSession(
 
     fun close() {
         closed = true
-        fileSessions.remove(fileId)
-        avatars.remove(avatarId)
-        allSessions.remove(this)
-        account.close()
-        cloudChat.close()
-        leave()
-        owned?.close()
+        // 每一步都兜住异常：任何一条清理抛错都不该连累后面的注销与关停（否则会话会残留在
+        // allSessions / 文件会话表里，久了就成了泄漏和假死源）。
+        runCatching { fileSessions.remove(fileId) }
+        runCatching { avatars.remove(avatarId) }
+        runCatching { allSessions.remove(this) }
+        runCatching { account.close() }
+        runCatching { cloudChat.close() }
+        runCatching { leave() }
+        runCatching { owned?.close() }
         owned = null
-        pushTimer.shutdownNow()
-        listPool.shutdownNow()
+        runCatching { pushTimer.shutdownNow() }
+        runCatching { listPool.shutdownNow() }
     }
 
     /** Refused before anything was opened (a disallowed address, say): the tab shows it like any other failure. */
