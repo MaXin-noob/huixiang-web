@@ -459,6 +459,127 @@ export default function ConnectPage({
     </div>
   );
 
+  // 登录账号与连接语音服务器是两件事：登录成功后先进入未连接的频道工作区。
+  // 保持此组件挂载，复用身份、书签、连接表单和错误处理，不建立虚假的服务器会话。
+  if (signedIn && mode === 'account') {
+    return (
+      <div className="login-shell account-lobby">
+        <aside className="account-lobby-sidebar" aria-label="服务器列表">
+          <header className="account-lobby-brand">
+            <img src="/icons/icon-96.png" alt="" width={32} height={32} />
+            <strong>回响</strong>
+          </header>
+          <div className="login-account">
+                    <UserAvatar
+                      name={account.username || account.email}
+                      sources={account.avatarUrl ? [account.avatarUrl] : []}
+                      colorKey={account.username || account.email}
+                      className="account-avatar"
+                      label={`${account.username} 的头像`}
+                    />
+                    <div className="login-account-id">
+                      <span className="login-account-name">{account.username || 'myTeamSpeak 账号'}</span>
+                      <span className="login-account-sub">{account.email || '已登录'}</span>
+                    </div>
+                    <div className="login-account-links">
+                      <Button htmlType="button" className="field-link btn-semi" onClick={onAccountRefresh}>
+                        刷新
+                      </Button>
+                      <Button htmlType="button" className="field-link btn-semi" onClick={onAccountLogout}>
+                        切换账号
+                      </Button>
+                    </div>
+                  </div>
+          <div className="login-bookmarks">
+                      <div className="login-bookmarks-head">
+                        <span>云书签</span>
+                        <span className="login-bookmarks-count">
+                          {bookmarks.loading ? '同步中…' : `${bookmarks.items.length} 个`}
+                        </span>
+                      </div>
+                      {bookmarks.error ? (
+                        <span className="field-error">{accountErrorText(bookmarks.error)}</span>
+                      ) : bookmarks.items.length === 0 && !bookmarks.loading ? (
+                        <span className="login-hint">这个账号还没有保存服务器书签。</span>
+                      ) : (
+                        <div className="saved-list">
+                          {bookmarks.items.map((bookmark) => (
+                            <Button
+                              key={bookmark.id}
+                              htmlType="button"
+                              className="saved-item btn-semi"
+                              onClick={() => applyBookmark(bookmark)}
+                              title={`填入 ${bookmark.address}`}
+                            >
+                              <IconServer size="small" />
+                              <span className="saved-main">
+                                <span className="saved-name">{bookmark.name || bookmark.address}</span>
+                                <span className="saved-sub">{bookmark.address}</span>
+                              </span>
+                              {bookmark.password && (
+                                <span className="saved-key" title="云书签里有服务器密码，填入后自动使用">
+                                  <IconKey size="small" />
+                                </span>
+                              )}
+                            </Button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+          {recentBlock}
+          <Button htmlType="button" className="field-link btn-semi" onClick={() => setMode('guest')}>
+            使用游客身份
+          </Button>
+        </aside>
+        <main className="account-lobby-main">
+          <header className="account-lobby-header">
+            <IconServer />
+            <span>频道</span>
+            <span className="account-lobby-status">未连接服务器</span>
+          </header>
+          <div className="account-lobby-empty">
+            <div className="account-lobby-connect login-form">
+              <IconServer size="extra-large" />
+              <h1 className="account-lobby-title">尚未加入任何频道</h1>
+              <p className="login-hint">从左侧选择云书签，或手动输入服务器地址，连接后即可进入频道。</p>
+              {identityField}
+              <div className="login-field">{addressField}</div>
+                    <div className="login-field">{middlePasswordField}</div>
+
+                    <Button
+                      htmlType="button"
+                      className="login-submit btn-semi"
+                      disabled={!canConnect || connecting}
+                      onClick={submit}
+                    >
+                      {connecting ? '正在进入服务器…' : `以 ${account.username || account.email} 身份进入服务器`}
+                    </Button>
+              {tokenField}
+              {loginError && (
+              <div className="login-error" role="alert">
+                <IconAlertCircle size="small" />
+                <span>{loginError}</span>
+              </div>
+            )}
+
+            <Checkbox
+              className="login-agree"
+              checked={agreed}
+              onChange={(e) => {
+                setAgreed(!!e.target.checked);
+              }}
+            >
+              <span>
+                我已阅读并同意 <b>用户服务协议</b> 和 <b>隐私政策</b>
+              </span>
+            </Checkbox>
+            </div>
+          </div>
+        </main>
+      </div>
+    );
+  }
+
   return (
     <div className="login-shell">
       <div className="login-panel">
@@ -482,34 +603,12 @@ export default function ConnectPage({
             />
 
             <h1 className="login-title">
-              {mode === 'account' ? (signedIn ? '选择服务器' : 'MyTeamSpeak 登录') : '游客登录'}
+              {mode === 'account' ? 'MyTeamSpeak 登录' : '游客登录'}
             </h1>
 
             {mode === 'account' ? (
               <>
-                {signedIn && (
-                  <div className="login-account">
-                    <UserAvatar
-                      name={account.username || account.email}
-                      sources={account.avatarUrl ? [account.avatarUrl] : []}
-                      colorKey={account.username || account.email}
-                      className="account-avatar"
-                      label={`${account.username} 的头像`}
-                    />
-                    <div className="login-account-id">
-                      <span className="login-account-name">{account.username || 'myTeamSpeak 账号'}</span>
-                      <span className="login-account-sub">{account.email || '已登录'}</span>
-                    </div>
-                    <div className="login-account-links">
-                      <Button htmlType="button" className="field-link btn-semi" onClick={onAccountRefresh}>
-                        刷新
-                      </Button>
-                      <Button htmlType="button" className="field-link btn-semi" onClick={onAccountLogout}>
-                        切换账号
-                      </Button>
-                    </div>
-                  </div>
-                )}
+
 
                 {!signedIn && (
                   <>
@@ -603,59 +702,7 @@ export default function ConnectPage({
                   </>
                 )}
 
-                {signedIn && (
-                  <>
-                    {identityField}
-                    <div className="login-bookmarks">
-                      <div className="login-bookmarks-head">
-                        <span>云书签</span>
-                        <span className="login-bookmarks-count">
-                          {bookmarks.loading ? '同步中…' : `${bookmarks.items.length} 个`}
-                        </span>
-                      </div>
-                      {bookmarks.error ? (
-                        <span className="field-error">{accountErrorText(bookmarks.error)}</span>
-                      ) : bookmarks.items.length === 0 && !bookmarks.loading ? (
-                        <span className="login-hint">这个账号还没有保存服务器书签。</span>
-                      ) : (
-                        <div className="saved-list">
-                          {bookmarks.items.map((bookmark) => (
-                            <Button
-                              key={bookmark.id}
-                              htmlType="button"
-                              className="saved-item btn-semi"
-                              onClick={() => applyBookmark(bookmark)}
-                              title={`填入 ${bookmark.address}`}
-                            >
-                              <IconServer size="small" />
-                              <span className="saved-main">
-                                <span className="saved-name">{bookmark.name || bookmark.address}</span>
-                                <span className="saved-sub">{bookmark.address}</span>
-                              </span>
-                              {bookmark.password && (
-                                <span className="saved-key" title="云书签里有服务器密码，填入后自动使用">
-                                  <IconKey size="small" />
-                                </span>
-                              )}
-                            </Button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
 
-                    <div className="login-field">{addressField}</div>
-                    <div className="login-field">{middlePasswordField}</div>
-
-                    <Button
-                      htmlType="button"
-                      className="login-submit btn-semi"
-                      disabled={!canConnect || connecting}
-                      onClick={submit}
-                    >
-                      {connecting ? '正在进入服务器…' : `以 ${account.username || account.email} 身份进入服务器`}
-                    </Button>
-                  </>
-                )}
 
               </>
             ) : (

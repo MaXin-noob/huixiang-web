@@ -129,6 +129,8 @@ export default function App() {
   const [outputGain, setOutputGain] = useState(() => store.outputGain());
   const outputGainRef = useRef(outputGain);
   outputGainRef.current = outputGain;
+  // 记住最近一次非零音量：拖到 0 后也可以通过扬声器按钮恢复。
+  const lastAudibleOutputGain = useRef(outputGain || 1);
   const [volumes, setVolumes] = useState<Record<string, number>>(() => store.volumes());
 
   // 说话方式：自动（检测到人声才发）/ 常开 / 按住说话，默认自动，存本地
@@ -1107,6 +1109,8 @@ export default function App() {
   /** 扬声器总音量：改下行总线增益，立刻生效，并记住下次。 */
   const changeOutputGain = useCallback((v: number) => {
     const g = clampGain(v);
+    if (g > 0) lastAudibleOutputGain.current = g;
+    outputGainRef.current = g;
     setOutputGain(g);
     store.setOutputGain(g);
     playerRef.current?.resume();
@@ -1139,15 +1143,19 @@ export default function App() {
   const toggleOutput = useCallback(() => {
     const s = stateRef.current;
     if (!s) return;
-    const muted = !s.outputMuted;
-    gatewayRef.current?.setMuted(s.inputMuted, muted);
-    playerRef.current?.setMuted(muted);
-    const st = { ...s, outputMuted: muted };
+    if (s.outputMuted || outputGainRef.current === 0) {
+      // 按钮静音不覆盖保存的音量；如果滑块本身已归零，则恢复最近的非零值。
+      changeOutputGain(outputGainRef.current || lastAudibleOutputGain.current);
+      return;
+    }
+    lastAudibleOutputGain.current = outputGainRef.current;
+    gatewayRef.current?.setMuted(s.inputMuted, true);
+    playerRef.current?.setMuted(true);
+    const st = { ...s, outputMuted: true };
     stateRef.current = st;
     setState(st);
-    // 记住这次开关，14 天内再进来沿用
-    store.setMutePref(st.inputMuted, muted);
-  }, []);
+    store.setMutePref(st.inputMuted, true);
+  }, [changeOutputGain]);
 
   /** 暂离：不本地记状态，交给服务器，确认后经 state 的 away 推回。 */
   const toggleAway = useCallback((next: boolean) => {

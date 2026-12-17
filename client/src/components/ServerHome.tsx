@@ -31,7 +31,6 @@ import {
   IconMicrophone,
   IconMicrophoneOff,
   IconVolume2,
-  IconVolumnSilent,
   IconUserGroup,
   IconFolder,
   IconChevronDown,
@@ -1506,7 +1505,7 @@ export default function ServerHome(props: Props) {
             </VolumePopover>
             <VolumePopover
               title="扬声器音量"
-              value={outputGain}
+              value={state.outputMuted ? 0 : outputGain}
               onChange={(v) => onOutputGain?.(v)}
               zeroHint="为 0 时你听不到声音"
               trigger="hover"
@@ -1521,17 +1520,15 @@ export default function ServerHome(props: Props) {
                 }
                 aria-label={state.outputMuted || outputGain === 0 ? '取消静音' : '静音'}
                 aria-pressed={state.outputMuted || outputGain === 0}
-                onClick={() => {
-                  // 音量在 0 时点击相当于「恢复音量并取消静音」；否则直接切换静音。
-                  if (outputGain === 0) {
-                    onOutputGain?.(1);
-                    return;
-                  }
-                  onToggleOutput?.();
-                }}
+                onClick={onToggleOutput}
               >
                 {state.outputMuted || outputGain === 0 ? (
-                  <IconVolumnSilent size="small" />
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <path d="M3 9v6h4l5 4V5L7 9H3Z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" />
+                    <path d="M16 9a4 4 0 0 1 0 6M19 6a8 8 0 0 1 0 12" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
+                    <path d="M3 3l18 18" stroke="var(--sh-bg-rail)" strokeWidth="4" strokeLinecap="round" />
+                    <path d="M3 3l18 18" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                  </svg>
                 ) : (
                   <IconVolume2 size="small" />
                 )}
