@@ -961,6 +961,87 @@ body {
   margin-top: 1px;
 }
 
+/* 构建期直连入口：登录后直接进入服务器，不再渲染「尚未加入任何频道」中间页 */
+.direct-join {
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.direct-join-card {
+  width: min(100%, 420px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  padding: 36px 28px;
+  border-radius: 20px;
+  background: var(--bg-panel);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.08);
+  text-align: center;
+}
+
+.direct-join-card .brand-mark {
+  width: 56px;
+  height: 56px;
+}
+
+.direct-join-title {
+  margin: 0;
+  font-size: 20px;
+  color: var(--text-1);
+}
+
+.direct-join-server {
+  margin: 0;
+  max-width: 100%;
+  font-size: 12.5px;
+  color: var(--text-3);
+  word-break: break-all;
+}
+
+.direct-join-card .login-hint {
+  margin: 0;
+}
+
+.direct-join-card .login-error {
+  width: 100%;
+  box-sizing: border-box;
+  text-align: left;
+}
+
+.direct-join-actions {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.direct-join-actions .login-submit {
+  width: 100%;
+  margin-top: 0;
+}
+
+.direct-join-actions .direct-join-link {
+  align-self: center;
+}
+
+.direct-join-spinner {
+  width: 32px;
+  height: 32px;
+  border: 3px solid var(--login-track);
+  border-top-color: var(--login-accent);
+  border-radius: 50%;
+  animation: direct-join-spin 0.9s linear infinite;
+}
+
+@keyframes direct-join-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .field-link {
   align-self: flex-start;
   display: inline-flex;

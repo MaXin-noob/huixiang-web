@@ -1,290 +1,190 @@
+<div align="center">
+
 # 回响 · 网页版
 
-**打开浏览器，直接用 TeamSpeak。** 不用安装任何客户端，填上服务器地址就能进频道，像桌面客户端一样聊天、语音、传文件、共享屏幕。前端静态页面单独托管在 CloudBase（https://ts.xinmouren.cn），网关是独立容器（https://ts.server.xinmouren.cn）。
+**无需下载、无需安装 TeamSpeak 官方客户端——打开浏览器，就能直接连上服务器。**
 
-> **安卓版（Android 客户端）**：<https://github.com/youareanimal/huixiang>
->
-> 本项目与安卓版是同一个「回响」的不同端。本项目的隐私协议、用户协议及其他相关协议与政策，均与安卓版仓库保持一致，具体内容请以该仓库中的对应文件为准。
+在浏览器里完成语音、频道、文字聊天、文件互传和屏幕共享，像用原生客户端一样自然地待在服务器里。
 
-> **注意**：本项目仍处于开发阶段。服务器页已从旧版 `ServerPage` 重构为新的 `ServerHome`。频道管理（含新建频道时设置图标）、频道排序、成员踢出 / 封禁、说话方式切换、账号头像上传、改名自己等能力均已接入界面；摄像头共享入口本期**不提供**（详见文末「开发计划」）。欢迎反馈与指正。
+[![License](https://img.shields.io/badge/license-MIT-22c55e?style=flat-square)](LICENSE)
+[![React](https://img.shields.io/badge/React-18-61dafb?style=flat-square&logo=react&logoColor=white)](https://react.dev/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5-3178c6?style=flat-square&logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Vite](https://img.shields.io/badge/Vite-6-646cff?style=flat-square&logo=vite&logoColor=white)](https://vite.dev/)
+[![Semi Design](https://img.shields.io/badge/UI-Semi%20Design-0064fa?style=flat-square)](https://semi.design/)
 
-## 功能
+[Web 前端](https://github.com/MaXin-noob/huixiang-web) · [回响网关](https://github.com/MaXin-noob/huixiang-gateway) · [Android 客户端](https://github.com/youareanimal/huixiang) · [开发文档](FRONTEND.md) · [隐私说明](PRIVACY.md)
 
-> 下列为当前版本**实际可用**的能力；尚未接入界面的功能统一列在「开发计划」。
+</div>
 
-**连接与账号**
+---
 
-- 匿名游客即可进入，也支持登录 myTeamSpeak 账号；登录后连接会带上账号身份，服务器可显示账号徽章。游客可自行填写昵称。
-- **游客就是纯游客**：以游客 / 匿名方式进服会彻底退出当前登录的 myTeamSpeak 账号（清掉记住登录的 cookie 与会话，切回账号需重新登录），并且不显示任何账号内容（云书签、好友、账号头像 / 邮箱 / 徽章）；「好友与云聊天」入口对游客隐藏。游客使用与账号分开的本地身份，服务器不会把游客与已登录账号关联。
-- 支持服务器地址（含 `ts3server://` 邀请链接与端口）、昵称、服务器密码，以及直接进入指定频道（含频道密码）；若站主设置了访问口令，连接时需要填写。
-- 「记住登录」：登录一次后 30 天内免重输密码（可在服务端调整或关闭），浏览器只保存一枚脚本读不到的随机 cookie。
-- 「记住密码」：登录页可勾选；勾选后账号邮箱与密码保存在**本机浏览器**（localStorage，仅 base64 编码、**不是加密**），方便下次自动填充，随时可取消勾选或清除浏览器数据删除。该选项与「记住登录」相互独立，切换游客不会清掉它。
-- 云书签：登录后读取账号的服务器书签，点一条即自动填入地址、昵称和服务器密码。
-- 云身份：登录后自动使用名称精确为 `Default` 的账号同步服务器身份；没有唯一的 `Default` 时，可选择其他账号同步身份。同时连接的数量由各服务器控制。
-- 信息栏同时显示两段延迟：浏览器 ↔ 网关、网关 ↔ TeamSpeak 服务器。
+## ✨ 为什么选择回响
 
-**频道与成员**
+TeamSpeak 的语音和频道体验很好，但先把官方客户端装好、配置好，往往已经劝退了一半人。回响把整套体验搬进浏览器：
 
-- 频道列表：名称、频道图标、密码锁标记、分隔符频道，可按父级折叠；支持按频道名 / 成员名搜索，双击进入频道（有密码的弹窗输入）。频道描述与在线人数显示在聊天区顶部。
-- 频道管理：左栏「+」新建频道，频道行「⋯」可编辑 / 删除，并在菜单里用**上移 / 下移**调整同级排序（权限由服务器判定）。
-- 频道头像：新建或编辑频道时都可「选择图片」上传 / 更换或「移除」频道头像（自动压成 16×16 PNG，因为 TeamSpeak 要求图标必须正好 16×16、≤ 8 KB）。
-- 成员列表：头像、昵称、说话状态、离开、直播中；悬停查看资料卡（频道、身份组，可单独调节某人音量）。
-- 频道成员管理：管理员可在成员行「⋯」里将成员**踢出频道 / 踢出服务器 / 封禁**（封禁可选时长并填写原因）。
-- 戳一戳：成员资料卡右上角有「戳一戳」按钮，点击后对方收到「XX 戳了戳你」提示；可在「设置 → 戳一戳」里自定义戳一戳的文案（留空用默认的「戳了你一下」）。不进聊天记录。
-- 暂离（Away）：可切换暂离并填写离开留言，实时同步到服务器与所有客户端。
-- 成员进出本频道时，右下角文字提示并播放提示音。
+| | |
+| :--- | :--- |
+| **🌐 浏览器即用**<br>不需要下载安装，打开网页、填入服务器地址和昵称就能连上。换电脑、借用设备也一样方便。 | **🎙️ 完整语音体验**<br>双向 Opus 语音、自动人声检测、麦克风 / 扬声器静音与音量调节，常用操作不用离开页面。 |
+| **💬 不止语音**<br>频道聊天、图片粘贴、文件互传、好友私聊与云书签，一个页面完成日常协作。 | **🖥️ 屏幕共享**<br>通过 WebRTC 直接分享屏幕，支持观看、开播、全屏与静音；人数多时还可用 SFU 网页直播。 |
+| **📁 文件在服务器上**<br>浏览、上传、下载和管理 TeamSpeak 服务器文件区，和其他客户端看到的是同一批文件。 | **📱 桌面与手机**<br>桌面浏览器、移动端浏览器都能用，还可以安装为 PWA，随时像应用一样打开。 |
 
-**语音**
+> **游客也能用。** 不登录账号也能以游客身份进服；需要同步云书签、好友和账号头像时，再登录 myTeamSpeak 账号即可。
 
-- 双向 Opus 语音，麦克风与扬声器静音状态实时同步到服务器；两路音量可分别调节。左栏底部的麦克风 / 扬声器图标可直接点击开麦 / 闭麦、静音 / 取消静音（悬停调音量）。
-- 默认「自动」说话方式：本地按音量检测，安静时不发送、不占上行。
-- 离开 / 掉线后 14 天内再进会自动恢复上次的麦克风 / 扬声器静音偏好。
-- 提示：语音功能需要浏览器支持 WebCodecs。
+## 🧩 功能一览
 
-**文字**
+### 🎧 语音与频道
 
-- 频道消息收发（输入框支持多行，Enter 发送、Shift+Enter 换行）。
-- 频道聊天历史：默认保存在本机浏览器（IndexedDB，每个频道最多 300 条 / 90 天），滚动到顶部可继续向前翻页；若网关配置了 `CHAT_HISTORY_DIR`，还会在服务端保留一份，换浏览器 / 换设备也能补上。
-- 私聊从「好友」抽屉进入：对方在线时走服务器私聊（官方客户端可见），离线时走云端聊天（Matrix）。
+- 双向 Opus 语音；支持「自动 / 常开 / 按住说话」三种说话方式，安静时不发送、不占上行。
+- 麦克风与扬声器可分别静音、调节音量，静音状态实时同步到服务器。
+- 频道树展示、折叠、按频道或成员搜索、频道图标与受保护的频道；双击即可进入。
+- 管理员可在权限允许时新建、编辑、删除频道并调整同级排序。
+- 成员列表展示头像、说话状态、暂离与直播状态；成员资料卡可查看频道、身份组并单独调节音量。
+- 支持暂离留言、戳一戳、成员进出提示音，以及踢出频道 / 服务器、封禁等成员管理操作（按服务器权限裁决）。
 
-**屏幕共享**
+### 💬 文字聊天与通知
 
-- 通过 WebRTC 与对方直连共享屏幕，既能观看别人的直播，也能自己开播；支持全屏与静音。
-- 共享为点对点（mesh），观看的人越多，发布者上行带宽占用越高。
-- 部署了 LiveKit 时还能用「共享屏幕 - 网页直播（LiveKit）」：主播只上行一路，媒体经 SFU 分发，适合人多或上行带宽有限；同频道的网页成员可订阅观看，一个频道可多人同时开播、观众按人选择看谁的画面（原生 TeamSpeak 客户端不参与这条链路）。
+- 频道文字聊天：Enter 发送、Shift+Enter 换行，支持表情输入。
+- 输入框支持 **Ctrl+V 粘贴图片**，也支持通过按钮发送图片与附件；图片可直接预览，其他文件以卡片展示并可下载。
+- 本地保存频道聊天记录，滚动到顶部可继续翻页查看历史。
+- 桌面通知：收到私聊或重要频道消息时，即使页面不在前台也能收到系统提示。
+- 服务器事件面板：按时间线查看本会话内的成员进出与频道切换记录。
 
-**频道文件**
+### 📁 频道文件
 
 - 浏览、下载、上传、新建文件夹、改名、删除频道文件区里的文件。
-- 文件保存在 TeamSpeak 服务器上，安卓 App、官方客户端与网页版看到的是同一批。
-- 上传中文等非 ASCII 文件名时会自动改成英文名再上传，规避 TeamSpeak 服务器对中文文件名的报错。
-- 上传、删除、改名等写操作均带二次确认，并按服务器权限裁决。
+- 文件保存在 TeamSpeak 服务器上，与官方客户端、Android 客户端看到的是同一批文件。
+- 中文等非 ASCII 文件名在上传时会自动转换为英文名，避免服务器报错。
+- 上传、删除、改名等写操作带二次确认，并按服务器权限裁决。
 
-**好友与账号**
+### 🖥️ 屏幕共享与网页直播
 
-- 好友列表显示昵称 / 备注；在线状态与云聊天在「好友」抽屉里一并呈现（仅登录账号可见，游客态隐藏入口）。
-- 成员头像按「账号 > 服务器 > myTS > 首字母」逐级回退显示。
-- 账号头像：登录后可在「设置」抽屉里上传 / 更换 / 删除自己的账号头像（自动压图后同步到 myTeamSpeak，游客不显示入口）。
+- 通过 WebRTC 与对方直连共享屏幕，既能观看别人的分享，也能自己开播；支持全屏与静音。
+- 点对点为 mesh 传输：观看人数越多，发布者的上行带宽占用越高。
+- 在网关支持的情况下，还可选择 SFU 网页直播，主播只上行一路，适合人数较多或上行带宽有限的场景；同频道网页成员可订阅观看，并可选择要看谁的画面。
 
-**其他**
+### 👤 账号、好友与云书签
 
-- 服务器事件面板：右上角「服务器事件」按钮滑出面板，展示本会话内的成员进出与频道切换（最多保留 200 条）。
-- 桌面通知：收到私聊、或页面不在前台 / 不在当前频道时收到频道消息，会弹系统通知（顶栏「设置」里开关）。
-- 聊天与文件区的图片会缓存到本机浏览器，重复查看更快。
-- 可作为 PWA 安装到桌面或手机主屏。
-- 随时主动离开服务器，之后可再次连接。
+- **游客模式**：无需注册或登录，填写昵称即可进入；游客使用独立的本地身份，不展示账号相关内容。
+- **myTeamSpeak 登录**：登录后可使用云书签、好友列表、账号头像与服务器同步身份；支持记住登录。
+- 云书签：登录后读取账号的服务器书签，点击一条即可自动填入连接信息。
+- 好友与私聊：好友在线时走服务器私聊；离线时可使用云端聊天（仅登录账号可见）。
+- 成员头像按「账号 → 服务器 → 云端 → 首字母」逐级回退，兼顾不同服务器与账号状态。
 
-## 使用
+### 📱 其他
 
-### 在浏览器中打开
+- 可安装为 PWA，添加到桌面或手机主屏；支持移动端响应式布局。
+- 图片缓存到本机浏览器，重复查看更快。
+- 可随时主动离开服务器，之后再次连接。
 
-访问部署好的回响网页地址（例如 <https://ts.xinmouren.cn/>），按页面提示填写服务器地址、昵称即可进入；如需账号功能，在连接页登录 myTeamSpeak。
+> **当前边界**：摄像头共享暂未接入界面；语音需要浏览器支持 WebCodecs；屏幕共享为点对点传输，多人观看时请留意主播的上行带宽。移动端为响应式页面，窄屏下在频道栏与聊天区之间切换。
 
-### 自己部署
+## 🚀 快速开始
 
-想自建一套回响，可按 [deploy/DEPLOY.md](deploy/DEPLOY.md) 从空服务器一路部署到验收。前端静态页面单独托管在 CloudBase（https://ts.xinmouren.cn），网关是独立容器（https://ts.server.xinmouren.cn）。网关最简单的 Docker 方式：
+### 在浏览器中使用
+
+1. 访问由你信任的运营方提供的回响网页地址（也可以按下方说明自行部署）。
+2. 在连接页按提示填写 TeamSpeak 服务器地址、昵称等连接信息，选择「以游客身份进入」，或登录 myTeamSpeak 账号后进入。
+3. 进入服务器和频道后，即可使用语音、文字聊天、文件与屏幕共享；桌面端和移动端的操作方式一致。
+
+> 语音功能需要浏览器支持 WebCodecs；推荐使用最新版 Chrome / Edge，其他现代浏览器也可使用频道、文字、文件等功能。
+
+### 本地运行
 
 ```bash
-docker build -t huixiang-web .
-docker run -d --restart=always \
-  -p 127.0.0.1:8080:8080 \
-  -e ACCESS_TOKEN=你的访问口令 \
-  -e ALLOWED_ORIGINS=https://ts.xinmouren.cn \
-  -v "$PWD/chat-history:/app/chat-history" \
-  --name huixiang-web huixiang-web
+npm install
+npm run dev
 ```
 
-> 需要「网页直播（LiveKit）」时，只跑网关容器不够：用 [deploy/docker-compose.sfu.yml](deploy/docker-compose.sfu.yml) 整套启动，或在网关容器外另起 LiveKit 并设置 `LIVEKIT_URL` / `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET`，详见 [deploy/DEPLOY.md](deploy/DEPLOY.md) 第 8.1 节。
+开发前请先在本地启动回响网关；开发模式会把网关请求转交给本地网关处理。更多实现细节见 [FRONTEND.md](FRONTEND.md)。
 
-常用环境变量：
+### 构建与校验
 
-| 变量 | 默认 | 说明 |
-|---|---|---|
-| `PORT` | `8080` | 监听端口 |
-| `HOST` | `127.0.0.1` | 监听地址。镜像内为 `0.0.0.0` 以便端口映射；宿主机对外仍建议只绑 `127.0.0.1` 并走 Nginx TLS |
-| `ACCESS_TOKEN` | 空 | 共享访问口令。**不设等于把这台机器当免费代理**，公开部署务必设置 |
-| `ALLOWED_ORIGINS` | 空 | 允许的页面来源（前端静态页面 https://ts.xinmouren.cn），逗号分隔；留空只接受同源 |
-| `CHAT_HISTORY_DIR` | `chat-history` | 频道聊天历史落盘目录；不设则仅存内存 |
+```bash
+npm run lint
+npm run build
+```
 
-前端在仓库根目录（React + Semi Design），构建产物（`dist/`）是静态页面，单独托管在 CloudBase（https://ts.xinmouren.cn）；网关是独立容器（https://ts.server.xinmouren.cn）。开发与构建细节见 [FRONTEND.md](FRONTEND.md)。
+构建会执行 TypeScript 类型检查并输出静态文件到 `dist/`。本仓库只包含 Web 前端，自建时还需要搭配独立的回响网关；服务端部署与自建配置请参考 [huixiang-gateway](https://github.com/MaXin-noob/huixiang-gateway) 仓库的部署文档。
 
-## 项目结构
+## 🧱 项目结构
 
-本仓库只包含前端代码（根目录 `src/` 与构建配置）；网关和协议栈已拆分到 [huixiang-gateway](https://github.com/MaXin-noob/huixiang-gateway)，下面结构图中的 gateway/、tsproto/、deploy/ 等见网关仓库。
+前端使用 React 18、TypeScript、Vite 与 Semi Design，构建产物是可以直接静态托管的单页应用。回响网关与 TeamSpeak 协议实现位于独立仓库。
 
 ```text
 huixiang-web/
+├─ .github/                  CI 配置
+├─ src/                      前端源码
+│  ├─ components/            页面与交互组件（连接页、服务器页、文件、好友、串流等）
+│  ├─ audio/                 语音采集、解码、播放与提示音
+│  ├─ App.tsx                应用根组件：连接生命周期、账号、语音与串流状态
+│  ├─ gateway.ts             与回响网关的 WebSocket 通信
+│  ├─ protocol.ts            前后端消息类型、本地存储、频道树工具
+│  ├─ stream.ts              屏幕共享（WebRTC）
+│  ├─ chatHistory.ts         本地频道聊天历史（IndexedDB）
+│  ├─ files.ts               频道文件的 HTTP 下载与上传
+│  ├─ account.ts             账号、头像与个人资料相关请求
+│  ├─ notify.ts              桌面通知
+│  ├─ presence.ts            成员进出提示
+│  ├─ talking.ts             基于语音帧的说话状态判读
+│  ├─ styles.css             全局样式
+│  └─ ...
+├─ public/                   图标、PWA manifest、Service Worker
+├─ test/                     浏览器端 E2E 验证脚本
 ├─ index.html
 ├─ vite.config.ts
-├─ public/                 静态资源、PWA 图标、manifest、Service Worker
-├─ src/                    前端：React 18 + TypeScript + Vite + Semi Design
-│  ├─ main.tsx             入口（生产构建下注册 Service Worker）
-│  ├─ App.tsx              应用根组件：连接生命周期、账号 / 语音 / 串流状态、聊天历史
-│  ├─ gateway.ts           与网关的 WebSocket 通信、请求/推送分发
-│  ├─ protocol.ts          前后端共享的消息类型、本地存储、频道树工具
-│  ├─ account.ts           账号错误码、头像裁切与 HTTP 上传/删除
-│  ├─ files.ts             频道文件字节（HTTP 下载 / 上传）
-│  ├─ chatHistory.ts       频道聊天历史（IndexedDB，300 条 / 90 天）
-│  ├─ presence.ts          成员进出提示（快照 diff）
-│  ├─ talking.ts           按语音帧音量判读谁在说话
-│  ├─ stream.ts            屏幕串流（WebRTC）
-│  ├─ notify.ts            桌面通知（Notification API）
-│  ├─ ui.ts                头像逐级回退、首字母、稳定配色
-│  ├─ audio/               语音采集与播放（mic.ts、player.ts、capture-worklet.js、cues.ts、gain.ts、context.ts）
-│  ├─ styles.css
-│  └─ components/          界面组件
-│     ├─ ConnectPage.tsx   登录 / 游客连接、云书签、访问口令、最近连接
-│     ├─ ServerHome.tsx    服务器页：频道列表、成员、聊天、控制条、文件 / 好友抽屉
-│     ├─ FilesPanel.tsx    频道文件区（右侧抽屉）
-│     ├─ FriendsPanel.tsx  好友与云聊天（右侧抽屉）
-│     ├─ StreamPanel.tsx   串流画面与工具条
-│     ├─ UserCard.tsx      成员资料卡
-│     ├─ UserAvatar.tsx    圆形头像（多地址逐级回退）
-│     ├─ VolumePopover.tsx 音量滑块
-│     ├─ AwayPopover.tsx   暂离设置
-│     ├─ ChannelIcon.tsx   频道图标
-│     ├─ PeekGuard.tsx     登录页「捂眼」动画
-│     └─ PresenceToasts.tsx 成员进出提示（aria-live）
-│
-├─ gateway/                网关：Kotlin + Ktor + Netty（纯 JVM 服务）
-│  ├─ src/main/kotlin/web/
-│  │   ├─ Gateway.kt          入口、路由、限流与来源 / 口令校验
-│  │   ├─ WebSession.kt       单个浏览器会话：语音与命令转发、频道与文件
-│  │   ├─ AccountSession.kt   myTeamSpeak 登录、书签、好友、头像
-│  │   ├─ CloudChatSession.kt 好友云聊天（Matrix）
-│  │   ├─ StreamBridge.kt     串流信令与 SDP 修正（画面不经网关）
-│  │   ├─ ChannelHistory.kt   频道聊天历史（可选落盘）
-│  │   └─ RememberedAccounts.kt「记住登录」会话
-│  ├─ src/main/resources/     日志等资源
-│  └─ src/test/kotlin/web/    单元测试
-│
-├─ tsproto/                协议栈：纯 Kotlin 实现的 TeamSpeak 协议（无 Android 依赖）
-│  └─ src/main/kotlin/tsproto/
-│     ├─ TsClient.kt       UDP 连接、握手、分包与加密收发
-│     ├─ Crypto.kt / Ed25519.kt / Identity.kt   加解密与身份
-│     ├─ Commands.kt / CommandPacer.kt          命令构造与洪泛控制
-│     ├─ ServerModel.kt                          服务器 / 频道 / 成员模型
-│     ├─ ChannelEdits.kt                         频道增删改与排序
-│     ├─ Chat.kt / ChatHistory.kt / ChatOutbox.kt  聊天与历史
-│     ├─ FileTransfer.kt / Pictures.kt           文件与头像传输
-│     ├─ Streams.kt                              TeamSpeak 6 屏幕 / 摄像头信令
-│     ├─ ServerAddress.kt / JoinLink.kt          地址解析与邀请链接
-│     ├─ Matrix*.kt / Cloud*.kt                  云端聊天与账号传输
-│     ├─ MyTs*.kt                                myTeamSpeak 账号、书签、头像、语音身份
-│     └─ ...                                     QuickLZ、License、Json、MessageText 等
-│
-├─ deploy/                 部署：DEPLOY.md 部署手册、verify.sh 验收脚本
-├─ Dockerfile              Docker 多阶段构建（JDK 构建 gateway → JRE 运行 gateway）
-├─ gradlew / gradlew.bat   Gradle 包装器（构建网关与协议栈）
-└─ CHANGELOG.md / LICENSE / PRIVACY.md / README.md
+├─ tsconfig.json
+├─ eslint.config.js
+├─ package.json
+├─ FRONTEND.md               前端开发与实现说明
+├─ PRIVACY.md                隐私说明
+└─ LICENSE
 ```
 
-- **仓库根目录前端**：浏览器前端源码（`src/`、`index.html`、`vite.config.ts` 等），构建产物 `dist/` 单独托管在 CloudBase（https://ts.xinmouren.cn）。
-- **`gateway/`**：WebSocket / HTTP 网关，负责浏览器连接、会话管理、文件路由；构建时通过 `kotlin.srcDir` 直接引用 `tsproto` 源码，因此两者需一起构建。
-- **`tsproto/`**：TeamSpeak 协议栈，独立、无 Android 依赖，可单独复用。其协议实现移植自开源项目 [PocketTS](https://github.com/korppujauho/pocketts)（详见文末「[致谢](#致谢)」）。
-- 运行时会在工作目录下生成 `chat-history/`（频道聊天历史，可用 `CHAT_HISTORY_DIR` 改到别处）。
-
-## 浏览器要求
+## 🌐 浏览器支持
 
 | 能力 | 需要 |
-|---|---|
-| 语音 | WebCodecs（`AudioDecoder` / `AudioEncoder`）：Chrome/Edge 94+、Firefox 130+、Safari 26+（iOS 26+） |
-| 文字、频道等 | 任何现代浏览器 |
+| :--- | :--- |
+| 语音 | 支持 WebCodecs（`AudioEncoder` / `AudioDecoder`）的现代浏览器，推荐最新版 Chrome / Edge |
+| 频道、文字、文件、屏幕共享 | 现代桌面或移动浏览器 |
+| 安装为应用 | 支持 PWA 的浏览器 |
 
-不支持 WebCodecs 时页面顶部会提示，文字和频道功能照常可用。
+如果浏览器不支持 WebCodecs，页面会给出提示；文字、频道、文件等功能仍然可用。
 
-## 开发计划
+## 🔐 隐私说明
 
-### 已完成
+回响网页版没有应用自有账号、没有广告，也没有分析或崩溃上报。频道聊天记录默认保存在当前浏览器的本地存储中；完整的数据处理说明见 [PRIVACY.md](PRIVACY.md)。
 
-- [✓] **匿名进入**：游客身份，无需账号即可进服；身份在本机保存复用，以便在服务器上保留权限
-- [✓] **myTeamSpeak 登录**：可登录也可游客进入；登录状态默认 30 天免重输密码
-- [✓] **云书签**：登录后读取账号服务器书签，点一条即填入地址、昵称和服务器密码（密码不显示）
-- [✓] **好友列表**：显示好友昵称 / 备注，标注「在线 / 云聊天」；在线走服务器私聊，不在线走云端聊天
-- [✓] **头像显示**：成员头像按「账号 > 服务器 > myTS > 首字母」逐级回退
-- [✓] **连接**：地址 + 端口 + 昵称 + 服务器密码 + 访问口令 + 直接进指定频道（含频道密码）；支持邀请链接
-- [✓] **服务器页重构为 ServerHome**：频道列表 + 成员 + 聊天 + 控制条的一体化布局
-- [✓] **频道列表**：图标、密码锁、分隔符、折叠、按频道 / 成员搜索、双击进入（含频道密码）；频道描述与在线人数显示在聊天头部
-- [✓] **成员列表**：头像、说话状态、离开、直播中；悬停资料卡、个人音量调节
-- [✓] **戳一戳**：成员资料卡右上角按钮，网关用 `clientpoke` 发送，对方收到「XX 戳了戳你」提示；可在设置里自定义文案；不进聊天记录
-- [✓] **成员进出提示**：本频道有人进出时右下角文字提示并响一声
-- [✓] **暂离（Away）**：可切换暂离并填写离开留言，实时同步
-- [✓] **PWA / 安装**：可安装到桌面或手机主屏；断网时能打开外壳并提示需联网
-- [✓] **切换频道**：含频道密码
-- [✓] **文字**：频道消息与私聊收发
-- [✓] **聊天历史**：本地 IndexedDB（300 条 / 90 天）+ 网关可选保留一份
-- [✓] **静音**：麦克风与扬声器状态同步到服务器，离开 / 掉线后 14 天内再进自动恢复
-- [✓] **语音**：双向 Opus 语音，浏览器原生编解码，默认自动人声检测
-- [✓] **屏幕共享**：WebRTC 点对点，能看别人也能自己播，支持全屏与静音
-- [✓] **网页直播（LiveKit SFU）**：部署 LiveKit 后可选「共享屏幕 - 网页直播」，主播只上行一路、同频道网页成员订阅观看；一个频道可多人同时开播，观众按人选择看谁；网关只签房间 JWT 与广播「谁在播」，媒体不经过网关
-- [✓] **文件**：频道文件区浏览、下载、上传、新建文件夹、改名、删除（写操作带确认）
-- [✓] **桌面通知**：私聊与「不在前台 / 不在当前频道」的频道消息弹系统通知
-- [✓] **断开**：主动离开，之后可再连
-- [✓] **说话方式切换**：设置抽屉里可选自动 / 常开 / 按住说话；按住说话用空格键或左栏底部麦克风按钮
-- [✓] **频道管理（新建 / 编辑 / 删除）**：左栏频道区「+」新建频道，频道行右侧「⋯」编辑或删除；可填名称、描述、父频道、类型、编解码、音质、人数上限与密码（权限由服务器判定）
-- [✓] **频道排序**：频道「⋯」菜单里上移 / 下移调整同级顺序（写入 `channel_order`）
-- [✓] **成员踢出 / 封禁**：成员行「⋯」可踢出频道 / 踢出服务器 / 封禁（封禁可选 1 分钟 ~ 永久并填写原因）
-- [✓] **账号头像上传**：设置抽屉里上传 / 更换 / 删除账号头像（自动压图后同步）
-- [✓] **聊天发图片 / 附件**：输入区「图片」「附件」按钮把文件传到当前频道文件区后随消息发出；图片显示缩略预览（点击查看原图），其它文件显示卡片并可下载
-- [✓] **移动端适配**：窄屏下频道栏与聊天区改为双页布局，可来回切换
-- [✓] **游客纯游客**：游客 / 匿名进服彻底退出账号并使用独立游客身份，不显示任何账号内容，好友入口隐藏
-- [✓] **服务器事件面板**：右上角滑出面板，展示本会话成员进出 / 切换频道记录
-- [✓] **频道头像**：新建或编辑频道时可上传 / 更换 / 移除频道头像（16×16 PNG）
-- [✓] **语音按钮开关**：左栏底部麦克风 / 扬声器图标点击即可开麦 / 闭麦、静音 / 取消静音
-- [✓] **中文文件名兼容**：上传中文等非 ASCII 文件名自动转英文
-- [✓] **改名自己**：设置抽屉「个人资料」里修改自己的服务器昵称（`clientupdate client_nickname`），服务器与所有客户端（含官方客户端）同步显示
-- [✓] **危险操作二次确认 + 统一错误提示**：删除频道 / 删除文件 / 删除账号头像等危险操作统一二次确认（红色主按钮、居中、点遮罩不关闭）；各页面错误提示统一走 `showError`，同一条消息 3 秒内只弹一次，避免并发失败刷屏
+## 🤝 参与贡献
 
-### 待办
+欢迎通过 [Issue](https://github.com/MaXin-noob/huixiang-web/issues) 反馈问题，或提交 [Pull Request](https://github.com/MaXin-noob/huixiang-web/pulls) 一起改进回响。
 
-**暂不提供**
+提交代码前建议先：
 
-- 摄像头共享：本期不接入界面（底层串流能力已具备，界面入口尚未提供）
+1. 阅读 [FRONTEND.md](FRONTEND.md)，了解前端结构与实现约定；
+2. 运行 `npm run lint` 与 `npm run build` 确认通过；
+3. 保持改动聚焦，不混入无关修改。
 
-**P1 · 高性价比**
+## 📦 相关仓库
 
-- [ ] **封禁列表 / 解封**：新增封禁列表查询与解封界面
-- [ ] **频道描述弹窗**：完整查看频道描述（现已在聊天头部显示概要）
+| 仓库 | 说明 |
+| :--- | :--- |
+| [huixiang-web](https://github.com/MaXin-noob/huixiang-web) | 本仓库：回响 Web 前端 |
+| [huixiang-gateway](https://github.com/MaXin-noob/huixiang-gateway) | 回响网关与 TeamSpeak 协议实现 |
+| [huixiang（Android）](https://github.com/youareanimal/huixiang) | 「回响」Android 客户端 |
 
-**P2 · 需要新增交互**
+## 🙏 致谢
 
-- [ ] **成员操作菜单扩充**：移动成员到频道（当前仅支持自己切换频道）、设为优先发言人、查看身份组
+- 回响网关中的 TeamSpeak 协议实现移植自开源项目 [PocketTS](https://github.com/korppujauho/pocketts)，感谢原作者 KorppuJauho 的分享。
+- 前端构建基于 [React](https://react.dev/)、[Vite](https://vite.dev/) 与 [Semi Design](https://semi.design/) 等开源项目。
 
-**P3 · 改动较大**
+## 📄 许可证
 
-- [ ] **身份安全等级提升**
+本仓库基于 [MIT License](LICENSE) 发布。回响网关与协议实现采用各自的许可证，使用或再分发时请查看对应仓库的许可证与声明。
 
-**体验与健壮性**
+---
 
-- [ ] **身份组 / 权限面板**：查看 / 编辑权限
-- [ ] **频道能力补齐**：复制频道（临时 / 半永久类型已在频道编辑中支持）
-- [ ] **事件通知**：被移动 / 频道邀请 等事件的桌面通知
-- [ ] **无障碍与键盘操作完善**
+<div align="center">
 
-## 隐私协议
+**[回响 · 网页版](https://github.com/MaXin-noob/huixiang-web)** · 打开浏览器，和朋友们连上服务器。
 
-回响网页版与安卓版遵循一致的隐私原则：无应用自有账号、无广告、无分析或崩溃上报。
-
-- **账号与身份。** 登录凭据经加密连接交给网关，网关持有会话及用于连接的云身份私钥，请使用可信网关。若在登录页勾选“记住密码”，浏览器本地存储会保存可逆编码的邮箱和密码；账号会话另可通过 HttpOnly cookie 恢复。
-- **频道聊天历史默认只存在本机浏览器**（IndexedDB），不上传；仅当网关明确配置了 `CHAT_HISTORY_DIR` 时才会在服务端落盘一份（只含频道消息、不含私聊，最多 90 天 / 每会话 300 条）。
-- **建议对外部署启用 HTTPS。** 公开部署时请配置 TLS，并尽量设置访问口令，避免服务被他人当作代理使用。
-- **文件与头像**访问使用仅对当前标签页有效的临时令牌，断开即失效。
-- 完整说明见 [PRIVACY.md](PRIVACY.md)；安卓版的完整隐私说明见 <https://github.com/youareanimal/huixiang/blob/main/PRIVACY.md>，两者保持一致。
-
-## 致谢
-
-本项目的 TeamSpeak 协议栈（`tsproto/`）移植自开源项目 **[PocketTS](https://github.com/korppujauho/pocketts)**（作者 **KorppuJauho**，以 GPL-3.0 发布），在此向原作者致谢。
-
-为让目录更简洁，协议栈的 Kotlin 包名已由 PocketTS 原有的 `io.github.korppujauho.pocketts.proto` 精简为单层的 `tsproto`，源码目录相应调整为 `tsproto/src/main/kotlin/tsproto/`。这仅是包名与目录的调整，协议实现逻辑未作改动。
-
-## 许可证
-
-本项目整体基于 [MIT License](LICENSE) 发布，可自由使用、修改、分发，也允许闭源商用。
-
-> 例外：`tsproto/` 协议栈移植自开源项目 [PocketTS](https://github.com/korppujauho/pocketts)（以 GPL-3.0 发布），该子目录及其衍生代码仍遵循 **GPL-3.0**（见 [`tsproto/LICENSE`](tsproto/LICENSE) 与 [`tsproto/NOTICE.md`](tsproto/NOTICE.md)），不受上面的 MIT 授权覆盖。
-
-## 相关仓库
-
-- **网页版（本仓库）**
-- **网关**：<https://github.com/MaXin-noob/huixiang-gateway>
-- **安卓版**：<https://github.com/youareanimal/huixiang>
+</div>
