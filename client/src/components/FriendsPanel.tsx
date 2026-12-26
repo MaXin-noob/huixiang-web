@@ -11,6 +11,7 @@ import type {
   Member,
 } from '../protocol';
 import { avatarSources } from '../ui';
+import { gatewayUrl } from '../gatewayOrigin';
 import './friends-wechat.css';
 
 interface Props {
@@ -50,7 +51,7 @@ function initial(name: string): string {
 function FriendAvatar({ matrixId, name, src }: { matrixId?: string; name: string; src?: string }) {
   const [broken, setBroken] = useState(false);
   const [brokenMatrix, setBrokenMatrix] = useState(false);
-  const matrixUrl = matrixId ? `/cloud-avatar/${encodeURIComponent(matrixId)}` : '';
+  const matrixUrl = matrixId ? gatewayUrl(`/cloud-avatar/${encodeURIComponent(matrixId)}`) : '';
   const imageSrc = src && !broken ? src : matrixUrl && !brokenMatrix ? matrixUrl : undefined;
   return (
     <SemiAvatar

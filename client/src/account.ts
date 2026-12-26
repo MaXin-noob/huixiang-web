@@ -3,6 +3,8 @@
 // 头像字节不走 WebSocket（一帧 64 KB，PNG 最大 512 KB），而是 POST /account/avatar，凭账号消息里的
 // fileToken 认会话。登录、书签、好友都走 WebSocket，见 account 消息。
 
+import { gatewayUrl } from './gatewayOrigin';
+
 const AVATAR_MAX_BYTES = 512 * 1024;
 const AVATAR_SIDES = [320, 256, 192, 128];
 
@@ -97,9 +99,10 @@ export async function uploadAccountAvatar(file: File, token: string): Promise<st
   }
   if (!png || png.size > AVATAR_MAX_BYTES) return '图片压到 512 KB 仍然太大，换一张简单的图';
   try {
-    const res = await fetch('/account/avatar', {
+    const res = await fetch(gatewayUrl('/account/avatar'), {
       method: 'POST',
       headers: { 'Content-Type': 'image/png', 'X-File-Token': token },
+      credentials: 'include',
       body: png,
     });
     if (res.ok) return null;
@@ -112,9 +115,10 @@ export async function uploadAccountAvatar(file: File, token: string): Promise<st
 export async function removeAccountAvatar(token: string): Promise<string | null> {
   if (!token) return '账号还没准备好，稍后再试';
   try {
-    const res = await fetch('/account/avatar', {
+    const res = await fetch(gatewayUrl('/account/avatar'), {
       method: 'DELETE',
       headers: { 'X-File-Token': token },
+      credentials: 'include',
     });
     if (res.ok || res.status === 204) return null;
     return (await res.text().catch(() => '')).trim() || `删除头像失败（HTTP ${res.status}）`;
@@ -132,10 +136,10 @@ export async function removeAccountAvatar(token: string): Promise<string | null>
 export async function rememberAccount(resume: string): Promise<void> {
   if (!resume) return;
   try {
-    await fetch('/account/resume', {
+    await fetch(gatewayUrl('/account/resume'), {
       method: 'POST',
       headers: { 'Content-Type': 'text/plain' },
-      credentials: 'same-origin',
+      credentials: 'include',
       body: resume,
     });
   } catch {
@@ -146,7 +150,7 @@ export async function rememberAccount(resume: string): Promise<void> {
 /** 显式退出登录时调用：让网关忘掉会话，并让浏览器删掉 cookie。 */
 export async function forgetAccount(): Promise<void> {
   try {
-    await fetch('/account/resume', { method: 'DELETE', credentials: 'same-origin' });
+    await fetch(gatewayUrl('/account/resume'), { method: 'DELETE', credentials: 'include' });
   } catch {
     /* cookie 到期也会自己失效 */
   }

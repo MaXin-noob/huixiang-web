@@ -1,6 +1,6 @@
 # 回响 · 网页版
 
-**打开浏览器，直接用 TeamSpeak。** 不用安装任何客户端，填上服务器地址就能进频道，像桌面客户端一样聊天、语音、传文件、共享屏幕。也提供 Windows 免安装启动器，双击即可进入。
+**打开浏览器，直接用 TeamSpeak。** 不用安装任何客户端，填上服务器地址就能进频道，像桌面客户端一样聊天、语音、传文件、共享屏幕。前端静态页面单独托管在 CloudBase（https://ts.xinmouren.cn），网关是独立容器（https://ts.server.xinmouren.cn）。
 
 > **安卓版（Android 客户端）**：<https://github.com/youareanimal/huixiang>
 >
@@ -80,34 +80,21 @@
 
 访问部署好的回响网页地址（例如 <https://ts.xinmouren.cn/>），按页面提示填写服务器地址、昵称即可进入；如需账号功能，在连接页登录 myTeamSpeak。
 
-### Windows 桌面启动器（免安装）
-
-仓库根目录附带两个**等价**的启动器，方便不想开浏览器、或没有开发环境的人直接双击进入网页版：
-
-- **`回响.exe`** —— 带回响图标，双击即用（推荐）。
-- **`回响.bat`** —— 无图标备选；若 exe 被安全软件误拦，可改用此文件，或直接用记事本打开审查逻辑。
-
-两者行为一致：自动查找本机 Microsoft Edge，用一个**独立配置目录**（`%LocalAppData%\HuixiangLowMem`，不干扰日常 Edge）以 `--app=https://ts.xinmouren.cn/` 启动回响网页版，并加 `--disable-extensions` 禁用所有扩展以尽量省内存。**首次使用需在弹出的页面里登录一次**，之后自动记住。
-
-- 改服务器地址：`回响.exe` 内置固定为 `https://ts.xinmouren.cn/`；`回响.bat` 可用记事本改顶部的 `APP_URL`。
-- `回响.exe` 若探测到首选目录不可写，会自动回退到 `%TEMP%`，再退到程序所在目录，避免「访问被拒绝」。
-- 自编译 exe 首次运行可能触发 SmartScreen「未知发布者」，点「更多信息 → 仍要运行」即可。
-
 ### 自己部署
 
-想自建一套回响，可按 [deploy/DEPLOY.md](deploy/DEPLOY.md) 从空服务器一路部署到验收；最简单的 Docker 方式：
+想自建一套回响，可按 [deploy/DEPLOY.md](deploy/DEPLOY.md) 从空服务器一路部署到验收。前端静态页面单独托管在 CloudBase（https://ts.xinmouren.cn），网关是独立容器（https://ts.server.xinmouren.cn）。网关最简单的 Docker 方式：
 
 ```bash
 docker build -t huixiang-web .
 docker run -d --restart=always \
   -p 127.0.0.1:8080:8080 \
   -e ACCESS_TOKEN=你的访问口令 \
-  -e ALLOWED_ORIGINS=https://你的域名 \
+  -e ALLOWED_ORIGINS=https://ts.xinmouren.cn \
   -v "$PWD/chat-history:/app/chat-history" \
   --name huixiang-web huixiang-web
 ```
 
-> 需要「网页直播（LiveKit）」时，单容器方式不够：用 [deploy/docker-compose.sfu.yml](deploy/docker-compose.sfu.yml) 整套启动，或在单容器外另起 LiveKit 并设置 `LIVEKIT_URL` / `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET`，详见 [deploy/DEPLOY.md](deploy/DEPLOY.md) 第 8.1 节。
+> 需要「网页直播（LiveKit）」时，只跑网关容器不够：用 [deploy/docker-compose.sfu.yml](deploy/docker-compose.sfu.yml) 整套启动，或在网关容器外另起 LiveKit 并设置 `LIVEKIT_URL` / `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET`，详见 [deploy/DEPLOY.md](deploy/DEPLOY.md) 第 8.1 节。
 
 常用环境变量：
 
@@ -115,16 +102,15 @@ docker run -d --restart=always \
 |---|---|---|
 | `PORT` | `8080` | 监听端口 |
 | `HOST` | `127.0.0.1` | 监听地址。镜像内为 `0.0.0.0` 以便端口映射；宿主机对外仍建议只绑 `127.0.0.1` 并走 Nginx TLS |
-| `WEB_DIST` | `client/dist` | 前端构建产物目录 |
 | `ACCESS_TOKEN` | 空 | 共享访问口令。**不设等于把这台机器当免费代理**，公开部署务必设置 |
-| `ALLOWED_ORIGINS` | 空 | 允许的页面来源，逗号分隔；留空只接受同源 |
+| `ALLOWED_ORIGINS` | 空 | 允许的页面来源（前端静态页面 https://ts.xinmouren.cn），逗号分隔；留空只接受同源 |
 | `CHAT_HISTORY_DIR` | `chat-history` | 频道聊天历史落盘目录；不设则仅存内存 |
 
-前端在 `client`（React + Semi Design），构建产物（`client/dist`）由网关一并托管；开发与构建细节见 [client/README.md](client/README.md)。
+前端在 `client`（React + Semi Design），构建产物（`client/dist`）是静态页面，单独托管在 CloudBase（https://ts.xinmouren.cn）；网关是独立容器（https://ts.server.xinmouren.cn）。开发与构建细节见 [client/README.md](client/README.md)。
 
 ## 项目结构
 
-本仓库由前端（**client**）、网关（**gateway**）、协议栈（**tsproto**）三部分组成，另含部署与启动器相关文件：
+本仓库只包含前端代码（**client**）；网关和协议栈已拆分到 [huixiang-gateway](https://github.com/MaXin-noob/huixiang-gateway)，下面结构图中的 gateway/、tsproto/、deploy/ 等见网关仓库。
 
 ```text
 huixiang-web/
@@ -189,14 +175,13 @@ huixiang-web/
 │     └─ ...                                     QuickLZ、License、Json、MessageText 等
 │
 ├─ deploy/                 部署：DEPLOY.md 部署手册、verify.sh 验收脚本
-├─ Dockerfile              Docker 多阶段构建（前端 → 网关 → 运行镜像）
+├─ Dockerfile              Docker 多阶段构建（JDK 构建 gateway → JRE 运行 gateway）
 ├─ gradlew / gradlew.bat   Gradle 包装器（构建网关与协议栈）
-├─ 回响.exe / 回响.bat     Windows 免安装启动器
 └─ CHANGELOG.md / LICENSE / PRIVACY.md / README.md
 ```
 
-- **`client/`**：浏览器前端，构建产物 `client/dist` 由网关直接托管。
-- **`gateway/`**：WebSocket / HTTP 网关，负责浏览器连接、会话管理、文件与静态资源路由；构建时通过 `kotlin.srcDir` 直接引用 `tsproto` 源码，因此两者需一起构建。
+- **`client/`**：浏览器前端，构建产物 `client/dist` 单独托管在 CloudBase（https://ts.xinmouren.cn）。
+- **`gateway/`**：WebSocket / HTTP 网关，负责浏览器连接、会话管理、文件路由；构建时通过 `kotlin.srcDir` 直接引用 `tsproto` 源码，因此两者需一起构建。
 - **`tsproto/`**：TeamSpeak 协议栈，独立、无 Android 依赖，可单独复用。其协议实现移植自开源项目 [PocketTS](https://github.com/korppujauho/pocketts)（详见文末「[致谢](#致谢)」）。
 - 运行时会在工作目录下生成 `chat-history/`（频道聊天历史，可用 `CHAT_HISTORY_DIR` 改到别处）。
 
@@ -302,4 +287,5 @@ huixiang-web/
 ## 相关仓库
 
 - **网页版（本仓库）**
+- **网关**：<https://github.com/MaXin-noob/huixiang-gateway>
 - **安卓版**：<https://github.com/youareanimal/huixiang>

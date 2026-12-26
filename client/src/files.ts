@@ -5,6 +5,8 @@
 //
 // 认证靠状态快照里下发的 fileToken：它只代表这一个标签页的这次会话，别人拿不到也用不上。
 
+import { gatewayUrl } from './gatewayOrigin';
+
 export interface TransferProgress {
   done: number;
   total: number;
@@ -12,7 +14,7 @@ export interface TransferProgress {
 
 /** 拼给网关的查询串：路径是虚拟的（"/报表/三月.pdf"），交给 URLSearchParams 统一转义。 */
 function downloadUrl(cid: number, path: string) {
-  return `/files/download?${new URLSearchParams({ cid: String(cid), path })}`;
+  return gatewayUrl(`/files/download?${new URLSearchParams({ cid: String(cid), path })}`);
 }
 
 /** 网关用纯文本回错误（中文，人话），所以失败时读 text 就够了。 */
@@ -40,6 +42,7 @@ export interface DownloadOptions {
 export async function downloadFile(opts: DownloadOptions): Promise<Blob> {
   const res = await fetch(downloadUrl(opts.cid, opts.path), {
     headers: { 'X-File-Token': opts.token },
+    credentials: 'include',
     signal: opts.signal,
   });
   if (!res.ok) throw new Error(await failureText(res));
@@ -136,7 +139,8 @@ export function uploadFile(opts: UploadOptions): Promise<void> {
   });
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', `/files/upload?${query}`);
+    xhr.open('POST', gatewayUrl(`/files/upload?${query}`));
+    xhr.withCredentials = true;
     xhr.setRequestHeader('X-File-Token', opts.token);
     xhr.upload.onprogress = (e) => {
       if (e.lengthComputable) opts.onProgress?.({ done: e.loaded, total: e.total });
@@ -160,20 +164,32 @@ export function uploadFile(opts: UploadOptions): Promise<void> {
 /** 删除文件或整个目录（目录会连同其中内容一起删）。 */
 export async function deleteFile(opts: WriteOptions): Promise<void> {
   const query = new URLSearchParams({ cid: String(opts.cid), path: opts.path });
-  const res = await fetch(`/files?${query}`, { method: 'DELETE', headers: { 'X-File-Token': opts.token } });
+  const res = await fetch(gatewayUrl(`/files?${query}`), {
+    method: 'DELETE',
+    headers: { 'X-File-Token': opts.token },
+    credentials: 'include',
+  });
   if (!res.ok) throw await writeFailure(res, '删除');
 }
 
 /** 把 [path] 改名为同目录下的 [name]。 */
 export async function renameFile(opts: WriteOptions & { name: string }): Promise<void> {
   const query = new URLSearchParams({ cid: String(opts.cid), path: opts.path, name: opts.name });
-  const res = await fetch(`/files/rename?${query}`, { method: 'POST', headers: { 'X-File-Token': opts.token } });
+  const res = await fetch(gatewayUrl(`/files/rename?${query}`), {
+    method: 'POST',
+    headers: { 'X-File-Token': opts.token },
+    credentials: 'include',
+  });
   if (!res.ok) throw await writeFailure(res, '改名');
 }
 
 /** 在当前目录新建文件夹 [path]（完整路径）。 */
 export async function makeFolder(opts: WriteOptions): Promise<void> {
   const query = new URLSearchParams({ cid: String(opts.cid), path: opts.path });
-  const res = await fetch(`/files/mkdir?${query}`, { method: 'POST', headers: { 'X-File-Token': opts.token } });
+  const res = await fetch(gatewayUrl(`/files/mkdir?${query}`), {
+    method: 'POST',
+    headers: { 'X-File-Token': opts.token },
+    credentials: 'include',
+  });
   if (!res.ok) throw await writeFailure(res, '新建文件夹');
 }

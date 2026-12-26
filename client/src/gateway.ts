@@ -20,6 +20,7 @@ import type {
   WebLiveEvent,
 } from './protocol';
 import type { StreamEvent } from './stream';
+import { gatewayUrl } from './gatewayOrigin';
 
 export interface GatewayHandlers {
   onOpen?: () => void;
@@ -453,7 +454,10 @@ export class Gateway {
 /** 网关要不要口令，连之前先问一句。 */
 export async function tokenRequired(): Promise<boolean> {
   try {
-    const r = await fetch('/auth', { headers: { Accept: 'application/json' } });
+    const r = await fetch(gatewayUrl('/auth'), {
+      headers: { Accept: 'application/json' },
+      credentials: 'include',
+    });
     if (!r.ok) return false;
     const j = await r.json();
     return j?.required === true;

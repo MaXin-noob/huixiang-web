@@ -79,6 +79,7 @@ import {
   type WebLivePublisher,
 } from '../protocol';
 import { avatarColor, avatarSources, initial } from '../ui';
+import { gatewayUrl } from '../gatewayOrigin';
 import { convertShortcodes, isEmojiOnly, EMOJI_LIST } from '../emoji';
 import VolumePopover from './VolumePopover';
 import UserCard from './UserCard';
@@ -982,7 +983,7 @@ export default function ServerHome(props: Props) {
     bad: 'red',
     none: 'grey',
   };
-  const banner = info?.bannerUrl ?? null;
+  const banner = info?.bannerUrl ? gatewayUrl(info.bannerUrl) : null;
 
   const ownMember = findMember(state.tree, state.ownId);
 

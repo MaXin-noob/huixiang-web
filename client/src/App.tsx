@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Toast } from '@douyinfe/semi-ui';
 import { showError } from './feedback';
 import { Gateway, tokenRequired } from './gateway';
+import { GATEWAY_ORIGIN, gatewayWsUrl } from './gatewayOrigin';
 import { PingWindow, type PingSample } from './pingStats';
 import {
   accountNickname,
@@ -57,11 +58,6 @@ const HISTORY_PAGE = 30;
 
 /** 解码/采集电平超过这条线才算「在说话」，两侧用同一个门槛。 */
 const TALK_LEVEL = 0.045;
-
-function gatewayUrl(): string {
-  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  return `${proto}//${location.host}/ws`;
-}
 
 /**
  * 语音不可用时的提示文案。iOS 上所有浏览器都是 WebKit 内核、换 Chrome/Edge 也没用，
@@ -354,7 +350,7 @@ export default function App() {
     let icon: string | undefined;
     if (src) {
       try {
-        icon = new URL(src, location.href).href;
+        icon = new URL(src, GATEWAY_ORIGIN || location.href).href;
       } catch {
         icon = undefined;
       }
@@ -387,7 +383,7 @@ export default function App() {
           throw e;
         }
       }
-      const g = new Gateway(gatewayUrl(), useToken, {
+      const g = new Gateway(gatewayWsUrl(), useToken, {
         onIdentity: (v) => {
           if (guestConnectRef.current) store.setGuestIdentity(v);
           else store.setIdentity(v);

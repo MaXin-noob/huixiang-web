@@ -11,6 +11,7 @@ build/
 
 # 本地约定文件（不随仓库分发）
 AGENTS.md
+部署记录.md
 
 # 系统
 .DS_Store

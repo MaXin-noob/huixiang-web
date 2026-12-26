@@ -6,6 +6,8 @@
 //
 // 这两个请求都用 X-File-Token 认会话 —— 和频道文件区是同一个令牌，浏览器本来就拿着。
 
+import { gatewayUrl } from './gatewayOrigin';
+
 /** 当前生效的直播厂商。 */
 export type LiveProviderName = 'livekit' | 'volcengine';
 
@@ -27,9 +29,10 @@ export interface LiveKitTokenResult {
 /** 向网关要一个进房 token。[publish] 为 true 时是主播（可发布），false 是观众。 */
 export async function fetchLiveKitToken(fileToken: string, publish: boolean): Promise<LiveKitTokenResult> {
   try {
-    const res = await fetch('/rtc/token', {
+    const res = await fetch(gatewayUrl('/rtc/token'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-File-Token': fileToken },
+      credentials: 'include',
       body: JSON.stringify({ publish }),
     });
     let data: {
@@ -67,9 +70,10 @@ export async function fetchLiveKitToken(fileToken: string, publish: boolean): Pr
 /** 告诉网关「我开始/停止推流了」，好让同频道的人看到「直播中」。失败不打断画面。 */
 export async function reportLivePublishing(fileToken: string, active: boolean): Promise<void> {
   try {
-    await fetch('/rtc/state', {
+    await fetch(gatewayUrl('/rtc/state'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-File-Token': fileToken },
+      credentials: 'include',
       body: JSON.stringify({ publish: true, active }),
     });
   } catch {

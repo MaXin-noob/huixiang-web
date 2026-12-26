@@ -1,5 +1,7 @@
 // 头像配色和首字母：一份 uid 永远拿到同一个颜色，别每帧换脸。
 
+import { gatewayUrl } from './gatewayOrigin';
+
 const AVATAR_COLORS = [
   '#6c4bf6',
   '#3f6fe0',
@@ -36,7 +38,7 @@ export function avatarSources(
   const out: string[] = [];
   if (ownId > 0 && person.id === ownId && accountAvatar) out.push(accountAvatar);
   if (person.avatar && avatarToken) {
-    out.push(`/avatar/${avatarToken}/${person.id}?v=${encodeURIComponent(person.avatar)}`);
+    out.push(gatewayUrl(`/avatar/${avatarToken}/${person.id}?v=${encodeURIComponent(person.avatar)}`));
   }
   if (person.myTeamSpeakAvatar) out.push(person.myTeamSpeakAvatar);
   return out;

@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { IconVolume2 } from '@douyinfe/semi-icons';
+import { gatewayUrl } from '../gatewayOrigin';
 
 /** TeamSpeak 内置图标（1..999）按 WebTS 的规则画成彩色盾牌。 */
 const BUILTIN: Record<number, string> = {
@@ -37,7 +38,7 @@ export default function ChannelIcon({ iconId = 0, token = '', silent = false }: 
   return (
     <img
       className="chan-icon-img"
-      src={`/icon/${token}/${iconId}`}
+      src={gatewayUrl(`/icon/${token}/${iconId}`)}
       alt=""
       loading="lazy"
       referrerPolicy="no-referrer"
