@@ -1,4 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type CSSProperties } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type ClipboardEvent,
+  type CSSProperties,
+} from 'react';
 import {
   Button,
   Avatar as SemiAvatar,
@@ -538,6 +546,8 @@ export default function ServerHome(props: Props) {
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  /** 同步锁：防止连点/连续粘贴在上传状态更新前并发上传多个附件。 */
+  const attachSendingRef = useRef(false);
   const listRef = useRef<HTMLDivElement | null>(null);
   const dlgRef = useRef<AIChatDialogue | null>(null);
 
@@ -892,6 +902,10 @@ export default function ServerHome(props: Props) {
    * 字节走 HTTP（和文件面板同一套端点、同一个会话令牌），文本走 say，别的客户端也能看到文件名。
    */
   const sendAttachment = async (file: File, kind: 'image' | 'file') => {
+    if (attachSendingRef.current) {
+      Toast.info('附件正在上传，请稍候');
+      return;
+    }
     if (!connected) {
       showError('还没连上服务器');
       return;
@@ -905,6 +919,7 @@ export default function ServerHome(props: Props) {
       showError(`${file.name} 超过 100 MB，请换个小一点的文件`);
       return;
     }
+    attachSendingRef.current = true;
     setAttachBusy(true);
     // 根目录下用时间戳前缀防重名；去掉路径分隔符等非法字符，免得网关拒绝。
     // 服务器不接受中文/非 ASCII 文件名（会报 file input/output error），先自动换成英文名。
@@ -933,6 +948,7 @@ export default function ServerHome(props: Props) {
     } catch (e: unknown) {
       showError(`${file.name}：${e instanceof Error ? e.message : String(e)}`);
     } finally {
+      attachSendingRef.current = false;
       setAttachBusy(false);
     }
   };
@@ -941,6 +957,46 @@ export default function ServerHome(props: Props) {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (file) void sendAttachment(file, kind);
+  };
+
+  /** 剪贴板图片的默认文件名（浏览器拿不到原文件名时用，保留图片真实 MIME 类型）。 */
+  const clipboardImageName = (file: File): string => {
+    if (file.name.trim()) return file.name;
+    const now = new Date();
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+    const subtype = (file.type.split('/')[1] || 'png').split('+')[0];
+    const ext = subtype === 'jpeg' ? 'jpg' : subtype;
+    return `粘贴图片-${stamp}.${ext}`;
+  };
+
+  /** 聊天输入框粘贴：只接管剪贴板里的第一张图片，普通文本粘贴保持原行为。 */
+  const onComposerPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
+    const data = e.clipboardData;
+    if (!data) return;
+    let file: File | null = null;
+    for (const item of Array.from(data.items ?? [])) {
+      if (item.kind !== 'file' || !item.type.startsWith('image/')) continue;
+      const picked = item.getAsFile();
+      if (picked) {
+        file = picked;
+        break;
+      }
+    }
+    if (!file) {
+      file = Array.from(data.files ?? []).find((f) => f.type.startsWith('image/')) ?? null;
+    }
+    if (!file) return;
+    // 剪贴板可能同时带 text/html 与图片：只要有图片就只走图片发送，不把内容粘进输入框。
+    e.preventDefault();
+    if (attachSendingRef.current) {
+      Toast.info('附件正在上传，请稍候');
+      return;
+    }
+    const named = file.name.trim()
+      ? file
+      : new File([file], clipboardImageName(file), { type: file.type, lastModified: Date.now() });
+    void sendAttachment(named, 'image');
   };
 
   /** 好友/云聊天入口：按钮一直显示；访客点击提示需登录 myTeamSpeak 账号。 */
@@ -2136,6 +2192,7 @@ export default function ServerHome(props: Props) {
               value={draft}
               borderless
               onChange={(value) => setDraft(value)}
+              onPaste={onComposerPaste}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault();
@@ -2191,7 +2248,7 @@ export default function ServerHome(props: Props) {
                 onChange={(e) => onAttachmentPicked(e, 'image')}
               />
               <span className="sh-composer-spacer" />
-              <span className="sh-composer-hint">{attachBusy ? '上传中…' : 'Enter 发送'}</span>
+              <span className="sh-composer-hint">{attachBusy ? '上传中…' : 'Enter 发送 · Ctrl+V 粘贴图片'}</span>
               <Button className="sh-send-btn btn-semi" htmlType="button" onClick={send} disabled={!connected || !draft.trim()}>
                 发送
               </Button>

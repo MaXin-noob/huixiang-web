@@ -3,7 +3,9 @@ import { Button, Checkbox, Input, Tabs, Toast } from '@douyinfe/semi-ui';
 import { showError } from '../feedback';
 import { IconAlertCircle, IconGlobe, IconKey, IconLock, IconServer, IconUser } from '@douyinfe/semi-icons';
 import { accountErrorText } from '../account';
+import { DIRECT_SERVER, DIRECT_SERVER_INVALID, DIRECT_SERVER_RAW } from '../directServer';
 import { gatewayWakeText } from '../gatewayWake';
+import { parseAddress } from '../serverAddress';
 import {
   effectiveNickname,
   store,
@@ -14,20 +16,6 @@ import {
 } from '../protocol';
 import UserAvatar from './UserAvatar';
 import PeekGuard from './PeekGuard';
-
-/** 从用户输入里拿地址和端口：支持 `host`、`host:port`、`[v6]:port`，也认 ts3server:// 邀请开头。 */
-function parseAddress(raw: string): { host: string; port: number } | null {
-  const cleaned = raw.trim().replace(/^(ts3server|teamspeak|ts3s):\/\//i, '');
-  if (!cleaned) return null;
-  const bare = cleaned.split('?')[0];
-  const v6 = bare.match(/^\[([^\]]+)\](?::(\d+))?$/);
-  const plain = bare.match(/^([^:\s]+)(?::(\d+))?$/);
-  const m = v6 ?? plain;
-  if (!m) return null;
-  const port = m[2] ? Number(m[2]) : 9987;
-  if (!Number.isInteger(port) || port < 1 || port > 65535) return null;
-  return { host: m[1], port };
-}
 
 interface Props {
   tokenNeeded: boolean;
@@ -151,6 +139,8 @@ const SOCIALS = [
 // 退出服务器会重新挂载这个组件：地址留一份在模块里，免得每次退回来都得重填
 // （协议勾选走 localStorage，刷新浏览器也还在）
 let lastAddress = '';
+// 同一个账号的一次登录只自动进入直连服务器一次；退出登录后会重置。
+let directAutoJoinedOwner: string | null = null;
 
 /** 两个页签：登录 myTeamSpeak 账号，或者干脆当游客 */
 type Mode = 'account' | 'guest';
@@ -170,7 +160,8 @@ export default function ConnectPage({
   onAccountRefresh,
   gatewayWakeAttempt,
 }: Props) {
-  const [address, setAddressState] = useState(lastAddress);
+  // 设置了构建期 VITE_DIRECT_SERVER 时，以它作为默认地址（非法值回退到普通流程）。
+  const [address, setAddressState] = useState(() => (DIRECT_SERVER ? DIRECT_SERVER_RAW : lastAddress));
   const setAddress = (next: string) => {
     lastAddress = next;
     setAddressState(next);
@@ -195,6 +186,9 @@ export default function ConnectPage({
   const [mode, setMode] = useState<Mode>('account');
   // 捂眼：只要光标落在密码类输入框里，右边的小家伙就集体避开视线
   const [hiding, setHiding] = useState(false);
+  // 直连入口的本地状态：本次挂载是否已经发起过自动进入、以及手动重试的触发计数。
+  const [directAttemptedOwner, setDirectAttemptedOwner] = useState<string | null>(null);
+  const [directRetryNonce, setDirectRetryNonce] = useState(0);
   const recent = useMemo(() => store.recent(), []);
   const parsed = parseAddress(address);
   // 网关刚退出登录时会推一条「已登录但没名字」的中间态，别拿它当登录成功
@@ -244,6 +238,8 @@ export default function ConnectPage({
   // 只在首次填充，之后用户删掉就是删掉——不能「地址一空就补回来」，否则永远删不掉。
   const autoFilled = useRef(false);
   useEffect(() => {
+    // 有合法直连服务器时不要被「最近连过」覆盖。
+    if (DIRECT_SERVER) return;
     if (autoFilled.current) return;
     if (recent.length === 1 && !address) {
       autoFilled.current = true;
@@ -363,6 +359,72 @@ export default function ConnectPage({
     onAccountLogin(accountEmail.trim(), accountPassword, otp.trim());
   };
 
+  // 构建期 VITE_DIRECT_SERVER：账号登录成功且身份就绪后，只自动进入一次。
+  // 失败后由用户手动重试；离开服务器再次回到此页也不会反复自动进入。
+  useEffect(() => {
+    if (!signedIn) {
+      directAutoJoinedOwner = null;
+      setDirectAttemptedOwner((prev) => (prev === null ? prev : null));
+      return;
+    }
+    if (!DIRECT_SERVER || mode !== 'account' || connecting || !cloudIdentityReady) return;
+    if (!agreed || (tokenNeeded && !token.trim())) return;
+    if (directAutoJoinedOwner === identityOwner) return;
+    // #join= / #live= 分享链接优先，别抢在分享连接之前自动进入直连服务器。
+    if (/^#(?:join|live)=/.test(window.location.hash)) return;
+    const autoNick = effectiveNickname(account, nickname).trim();
+    if (!autoNick) return;
+    directAutoJoinedOwner = identityOwner;
+    setDirectAttemptedOwner(identityOwner);
+    lastError.current = null;
+    setLoginError(null);
+    onConnect({
+      host: DIRECT_SERVER.host,
+      port: DIRECT_SERVER.port,
+      nickname: autoNick,
+      password,
+      identity: store.identity(),
+      guest: false,
+      cloudIdentityId: matchingIdentities.length === 1 ? undefined : selectedId || undefined,
+    });
+  }, [
+    signedIn,
+    mode,
+    connecting,
+    cloudIdentityReady,
+    agreed,
+    tokenNeeded,
+    token,
+    identityOwner,
+    account,
+    nickname,
+    password,
+    matchingIdentities,
+    selectedId,
+    onConnect,
+    directRetryNonce,
+  ]);
+
+  // 直连失败后由用户手动重试：解除一次性自动进入的标记并重新触发上面的 effect，
+  // 不自动无限重试，也不把用户丢回完整大厅。
+  const retryDirect = () => {
+    directAutoJoinedOwner = null;
+    lastError.current = null;
+    setLoginError(null);
+    setDirectAttemptedOwner(null);
+    setDirectRetryNonce((n) => n + 1);
+    onDismissError();
+  };
+
+  // 从直连失败/离开状态返回登录页；清掉直连标记，下次登录可重新自动进入。
+  const switchAccountFromDirect = () => {
+    directAutoJoinedOwner = null;
+    lastError.current = null;
+    setLoginError(null);
+    setDirectAttemptedOwner(null);
+    onAccountLogout();
+  };
+
   // 网关冷启动重试期间常驻的提示：「正在唤醒网关，请稍候…（第 n 次）」
   const wakeNotice =
     gatewayWakeAttempt > 0 ? (
@@ -466,6 +528,136 @@ export default function ConnectPage({
     </div>
   );
 
+  // 构建期直连配置的说明；配置非法时明确告诉用户已回退普通流程。
+  const directNotice = DIRECT_SERVER ? (
+    <div className="login-hint" role="status">
+      已通过 VITE_DIRECT_SERVER 预设服务器：{DIRECT_SERVER.host}
+    </div>
+  ) : DIRECT_SERVER_INVALID ? (
+    <div className="field-error" role="alert">
+      VITE_DIRECT_SERVER 的地址无法识别（{DIRECT_SERVER_RAW}），已按普通流程处理，请检查后重新构建。
+    </div>
+  ) : null;
+
+  // 直连模式下只要已登录且不是分享链接，就始终留在直连专用页，绝不渲染 account-lobby，
+  // 包括账号刚登录、身份仍在同步（identitiesLoading）的瞬间。
+  const directShareLink = /^#(?:join|live)=/.test(window.location.hash);
+  const directSurface = !!DIRECT_SERVER && mode === 'account' && signedIn && !directShareLink;
+  const directNickname = effectiveNickname(account, nickname).trim();
+  let directBlockReason: string | null = null;
+  if (directSurface && !account.identitiesLoading) {
+    if (!agreed) {
+      directBlockReason = '请先同意用户服务协议和隐私政策，再重新登录或返回登录页。';
+    } else if (tokenNeeded && !token.trim()) {
+      directBlockReason = '需要填写网关访问口令才能进入服务器，请返回登录页填写后重试。';
+    } else if (account.identitiesError) {
+      directBlockReason = `身份同步失败，请刷新或重新登录（${account.identitiesError}）`;
+    } else if (identityChoices.length === 0) {
+      directBlockReason = '没有可用的同步身份，请在官方客户端同步后刷新。';
+    } else if (!cloudIdentityReady) {
+      directBlockReason = '没有唯一的 Default，请选择一个账号同步身份后重试。';
+    } else if (!directNickname) {
+      directBlockReason = '当前账号没有可用的昵称，请切换账号或稍后重试。';
+    }
+  }
+  const directIdentityBlocked =
+    directSurface && !account.identitiesLoading &&
+    (!!account.identitiesError || identityChoices.length === 0 || !cloudIdentityReady);
+  // directReady 只表示「现在可以发起自动连接」；是否显示直连专用页由 directSurface 决定。
+  const directReady =
+    directSurface &&
+    agreed &&
+    cloudIdentityReady &&
+    (!tokenNeeded || token.trim().length > 0) &&
+    directNickname.length > 0;
+  const directAttempted = directAttemptedOwner === identityOwner;
+  // 身份同步或连接过程中一律显示等待页，不能被误判为「已离开」或「重试」。
+  const directBusy = directSurface && (connecting || !!account.identitiesLoading);
+  const directIdle =
+    directSurface &&
+    directReady &&
+    !directBusy &&
+    !directBlockReason &&
+    !directAttempted &&
+    directAutoJoinedOwner === identityOwner;
+  const directFailed =
+    directSurface &&
+    !directBusy &&
+    !directIdle &&
+    (!!directBlockReason || (directAttempted && directReady));
+
+  // 身份类失败先刷新身份，随后自动进入 effect 会重新尝试。
+  const retryDirectIdentity = () => {
+    retryDirect();
+    onAccountRefresh();
+  };
+
+  if (directSurface) {
+    const directErrorText = directBlockReason || loginError || error || '连接服务器失败，请稍后重试。';
+    const directAccountName = account.username || account.email;
+    const directPrimaryAction = directIdentityBlocked ? retryDirectIdentity : retryDirect;
+    return (
+      <div className="login-shell direct-join">
+        <div className="direct-join-card" role="status" aria-live="polite">
+          <img className="brand-mark" src="/icons/icon-96.png" alt="" aria-hidden="true" />
+          {directFailed ? (
+            <>
+              <h1 className="direct-join-title">进入服务器失败</h1>
+              <p className="direct-join-server">{DIRECT_SERVER_RAW}</p>
+              <div className="login-error" role="alert">
+                <IconAlertCircle size="small" />
+                <span>{directErrorText}</span>
+              </div>
+              <p className="login-hint">已为你保留直连设置，可以重试，或切换账号后重新登录。</p>
+              <div className="direct-join-actions">
+                <Button htmlType="button" className="login-submit btn-semi" onClick={directPrimaryAction}>
+                  {directIdentityBlocked ? '刷新身份' : '重试'}
+                </Button>
+                <Button
+                  htmlType="button"
+                  className="field-link direct-join-link btn-semi"
+                  onClick={switchAccountFromDirect}
+                >
+                  切换账号 / 返回登录
+                </Button>
+              </div>
+            </>
+          ) : directIdle ? (
+            <>
+              <h1 className="direct-join-title">已离开服务器</h1>
+              <p className="direct-join-server">{DIRECT_SERVER_RAW}</p>
+              <p className="login-hint">需要重新进入时，点击下方按钮即可再次连接。</p>
+              <div className="direct-join-actions">
+                <Button htmlType="button" className="login-submit btn-semi" onClick={retryDirect}>
+                  重新进入服务器
+                </Button>
+                <Button
+                  htmlType="button"
+                  className="field-link direct-join-link btn-semi"
+                  onClick={switchAccountFromDirect}
+                >
+                  切换账号 / 返回登录
+                </Button>
+              </div>
+            </>
+          ) : (
+            <>
+              <h1 className="direct-join-title">正在进入服务器…</h1>
+              <div className="direct-join-spinner" aria-hidden="true" />
+              <p className="direct-join-server">{DIRECT_SERVER_RAW}</p>
+              <p className="login-hint">
+                {account.identitiesLoading
+                  ? '正在同步账号身份，准备连接服务器，请稍候…'
+                  : `正在使用 ${directAccountName} 的身份连接，请稍候…`}
+              </p>
+              {wakeNotice}
+            </>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   // 登录账号与连接语音服务器是两件事：登录成功后先进入未连接的频道工作区。
   // 保持此组件挂载，复用身份、书签、连接表单和错误处理，不建立虚假的服务器会话。
   if (signedIn && mode === 'account') {
@@ -549,6 +741,7 @@ export default function ConnectPage({
               <IconServer size="extra-large" />
               <h1 className="account-lobby-title">尚未加入任何频道</h1>
               <p className="login-hint">从左侧选择云书签，或手动输入服务器地址，连接后即可进入频道。</p>
+              {directNotice}
               {identityField}
               <div className="login-field">{addressField}</div>
                     <div className="login-field">{middlePasswordField}</div>
@@ -613,6 +806,7 @@ export default function ConnectPage({
             <h1 className="login-title">
               {mode === 'account' ? 'MyTeamSpeak 登录' : '游客登录'}
             </h1>
+            {directNotice}
 
             {mode === 'account' ? (
               <>
