@@ -108,6 +108,29 @@ const AI_ROLE_CONFIG = {
   system: { name: '系统', color: 'grey' },
 } as const;
 
+const SERVER_BANNER_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
+const SERVER_BANNER_MAX_BYTES = 5 * 1024 * 1024;
+
+/** 服务器设置接口的错误文案：兼容网关返回纯文本或 JSON `{ error }`。 */
+async function readServerSettingResponse(res: Response, fallback: string): Promise<void> {
+  const raw = await res.text().catch(() => '');
+  let payload: { ok?: unknown; error?: unknown; message?: unknown } | null = null;
+  try {
+    payload = raw ? (JSON.parse(raw) as { ok?: unknown; error?: unknown; message?: unknown }) : null;
+  } catch {
+    // 网关也可能直接返回一段纯文本错误。
+  }
+  const message =
+    typeof payload?.error === 'string'
+      ? payload.error.trim()
+      : typeof payload?.message === 'string'
+        ? payload.message.trim()
+        : '';
+  if (!res.ok || payload?.ok === false) {
+    throw new Error(message || raw.trim() || `${fallback}（${res.status}）`);
+  }
+}
+
 interface Props {
   state: State;
   chat: ChatLine[];
@@ -514,12 +537,19 @@ export default function ServerHome(props: Props) {
   const [liveConfirmOpen, setLiveConfirmOpen] = useState(false);
   const [liveClarity, setLiveClarity] = useState<LiveClarity>('1080p');
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [serverSettingsOpen, setServerSettingsOpen] = useState(false);
+  const [bannerFile, setBannerFile] = useState<File | null>(null);
+  const [bannerPreviewUrl, setBannerPreviewUrl] = useState<string | null>(null);
+  const [bannerBusy, setBannerBusy] = useState(false);
+  const [serverPasswordDraft, setServerPasswordDraft] = useState('');
+  const [serverPasswordBusy, setServerPasswordBusy] = useState(false);
   const [nicknameDraft, setNicknameDraft] = useState('');
   const [awayMsgDraft, setAwayMsgDraft] = useState('');
   /** TeamSpeak 昵称上限 30 个字符。 */
   const NICKNAME_MAX = 30;
   // 设置页里的账号头像：隐藏的文件选择框、上传/删除进行中的标志（防重复点击）。
   const avatarFileRef = useRef<HTMLInputElement | null>(null);
+  const bannerFileRef = useRef<HTMLInputElement | null>(null);
   const [avatarBusy, setAvatarBusy] = useState(false);
   const [pwChannel, setPwChannel] = useState<ChannelNode | null>(null);
   const [pwValue, setPwValue] = useState('');
@@ -550,6 +580,12 @@ export default function ServerHome(props: Props) {
   const attachSendingRef = useRef(false);
   const listRef = useRef<HTMLDivElement | null>(null);
   const dlgRef = useRef<AIChatDialogue | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (bannerPreviewUrl) URL.revokeObjectURL(bannerPreviewUrl);
+    };
+  }, [bannerPreviewUrl]);
 
   /** 在光标处插入一个 emoji，并把焦点/光标落回原位置之后。 */
   const insertEmoji = (ch: string) => {
@@ -1040,6 +1076,9 @@ export default function ServerHome(props: Props) {
     none: 'grey',
   };
   const banner = info?.bannerUrl ? gatewayUrl(info.bannerUrl) : null;
+  const bannerPreview = bannerPreviewUrl ?? banner;
+  const passwordStatus =
+    typeof info?.passwordRequired === 'boolean' ? (info.passwordRequired ? '已设置' : '未设置') : null;
 
   const ownMember = findMember(state.tree, state.ownId);
 
@@ -1049,6 +1088,112 @@ export default function ServerHome(props: Props) {
     setAwayMsgDraft(awayMessage);
     setSettingsOpen(true);
   };
+
+  const resetServerBanner = () => {
+    setBannerFile(null);
+    setBannerPreviewUrl(null);
+  };
+  const openServerSettings = () => {
+    setMoreOpen(false);
+    resetServerBanner();
+    setServerPasswordDraft('');
+    setServerSettingsOpen(true);
+  };
+  const closeServerSettings = () => {
+    if (bannerBusy || serverPasswordBusy) return;
+    setServerSettingsOpen(false);
+    resetServerBanner();
+    setServerPasswordDraft('');
+  };
+  const pickServerBanner = () => bannerFileRef.current?.click();
+  const onServerBannerFile = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!SERVER_BANNER_TYPES.includes(file.type)) {
+      showError('封面仅支持 PNG、JPEG、WebP 或 GIF 图片');
+      return;
+    }
+    if (file.size > SERVER_BANNER_MAX_BYTES) {
+      showError('封面图片不能超过 5MB');
+      return;
+    }
+    setBannerFile(file);
+    setBannerPreviewUrl(URL.createObjectURL(file));
+  };
+  const saveServerBanner = async () => {
+    if (bannerBusy) return;
+    if (!bannerFile) {
+      showError('请先选择封面图片');
+      return;
+    }
+    if (!fileToken) {
+      showError('网关会话尚未就绪，请稍候再试');
+      return;
+    }
+    setBannerBusy(true);
+    try {
+      const res = await fetch(gatewayUrl('/server/banner'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': bannerFile.type,
+          'X-File-Token': fileToken,
+        },
+        credentials: 'include',
+        body: bannerFile,
+      });
+      await readServerSettingResponse(res, '保存封面失败');
+      Toast.success('服务器封面已更新');
+      setServerSettingsOpen(false);
+      resetServerBanner();
+    } catch (e) {
+      showError(e, '保存封面失败，请稍后重试');
+    } finally {
+      setBannerBusy(false);
+    }
+  };
+  const submitServerPassword = async (password: string, successText: string) => {
+    if (serverPasswordBusy) return;
+    if (!fileToken) {
+      showError('网关会话尚未就绪，请稍候再试');
+      return;
+    }
+    setServerPasswordBusy(true);
+    try {
+      const res = await fetch(gatewayUrl('/server/password'), {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-File-Token': fileToken,
+        },
+        credentials: 'include',
+        body: JSON.stringify({ password }),
+      });
+      await readServerSettingResponse(res, '修改服务器密码失败');
+      Toast.success(successText);
+      setServerPasswordDraft('');
+    } catch (e) {
+      showError(e, '修改服务器密码失败，请稍后重试');
+    } finally {
+      setServerPasswordBusy(false);
+    }
+  };
+  const applyServerPassword = () => {
+    if (!serverPasswordDraft) {
+      showError('请输入新密码');
+      return;
+    }
+    void submitServerPassword(serverPasswordDraft, '服务器密码已设置');
+  };
+  const clearServerPassword = () => {
+    confirmDanger({
+      title: '清除服务器密码',
+      content: '清除后，新连接无需密码即可进入服务器。确定清除吗？',
+      okText: '清除',
+      onOk: () => submitServerPassword('', '服务器密码已清除'),
+    });
+  };
+
   const saveNickname = () => {
     const name = nicknameDraft.trim();
     if (!name) return Toast.warning('昵称不能为空');
@@ -1630,6 +1775,102 @@ export default function ServerHome(props: Props) {
           </div>
         </Modal>
 
+        <Modal
+          title="服务器设置"
+          visible={serverSettingsOpen}
+          onCancel={closeServerSettings}
+          width={520}
+          footer={
+            <div className="sh-share-foot">
+              <Button
+                className="btn-semi"
+                htmlType="button"
+                disabled={bannerBusy || serverPasswordBusy}
+                onClick={closeServerSettings}
+              >
+                关闭
+              </Button>
+            </div>
+          }
+        >
+          <div className="sh-server-set">
+            <div className="sh-server-set-section">
+              <div className="sh-set-label">服务器封面</div>
+              <div className="sh-set-desc">
+                支持 PNG、JPEG、WebP 或 GIF 图片，最大 5MB；保存后会显示在左侧服务器信息区。
+              </div>
+              <div className="sh-server-set-banner">
+                {bannerPreview ? (
+                  <img src={bannerPreview} alt="服务器封面预览" />
+                ) : (
+                  <div className="sh-server-set-banner-empty">暂无封面</div>
+                )}
+              </div>
+              <input
+                ref={bannerFileRef}
+                type="file"
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                hidden
+                onChange={onServerBannerFile}
+              />
+              <div className="sh-server-set-actions">
+                <Button size="small" disabled={bannerBusy} onClick={pickServerBanner}>
+                  {bannerFile ? '重新选择' : '选择图片'}
+                </Button>
+                <Button
+                  theme="solid"
+                  type="primary"
+                  size="small"
+                  loading={bannerBusy}
+                  disabled={!bannerFile || bannerBusy}
+                  onClick={() => void saveServerBanner()}
+                >
+                  {bannerBusy ? '上传中…' : '保存封面'}
+                </Button>
+              </div>
+              {bannerFile && (
+                <div className="sh-set-hint">
+                  已选择：{bannerFile.name}（{formatBytes(bannerFile.size)}）
+                </div>
+              )}
+            </div>
+
+            <div className="sh-server-set-section">
+              <div className="sh-set-label">服务器密码</div>
+              <div className="sh-set-desc">
+                设置后，新连接需要输入密码才能进入服务器。
+                {passwordStatus && <span className="sh-server-set-status">当前状态：{passwordStatus}</span>}
+              </div>
+              <div className="sh-nick-row">
+                <Input
+                  mode="password"
+                  value={serverPasswordDraft}
+                  onChange={(v) => setServerPasswordDraft(v)}
+                  placeholder="输入新密码"
+                  showClear
+                  aria-label="服务器新密码"
+                  onEnterPress={applyServerPassword}
+                />
+                <Button
+                  theme="solid"
+                  type="primary"
+                  loading={serverPasswordBusy}
+                  disabled={!serverPasswordDraft || serverPasswordBusy}
+                  onClick={applyServerPassword}
+                >
+                  设置密码
+                </Button>
+              </div>
+              <div className="sh-server-set-actions">
+                <Button type="danger" size="small" disabled={serverPasswordBusy} onClick={clearServerPassword}>
+                  清除密码
+                </Button>
+              </div>
+              <div className="sh-set-hint">不会显示或回显当前服务器密码。</div>
+            </div>
+          </div>
+        </Modal>
+
         {moreOpen && (
           <>
             <div className="sh-more-backdrop" onClick={() => setMoreOpen(false)} />
@@ -1698,6 +1939,11 @@ export default function ServerHome(props: Props) {
                     .join(' · ') || '—'}
                 </span>
               </div>
+
+              <Button className="sh-more-setting btn-semi" htmlType="button" onClick={openServerSettings}>
+                <IconSetting size="small" />
+                <span>服务器设置</span>
+              </Button>
 
               <Button
                 className="sh-leave btn-semi"

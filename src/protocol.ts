@@ -99,6 +99,8 @@ export interface ServerInfo {
   bannerLink: string | null;
   hostbuttonUrl: string | null;
   hostbuttonTooltip: string | null;
+  /** 是否已设置服务器密码；网关只下发布尔值，不会下发密码本身。 */
+  passwordRequired?: boolean | null;
 }
 
 export interface State {
