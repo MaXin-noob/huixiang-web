@@ -1372,6 +1372,79 @@
   background: #f9dcdc;
 }
 
+.sh-more-setting {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: 100%;
+  margin-top: 12px;
+  height: 36px;
+  border: 1px solid var(--sh-line);
+  border-radius: 10px;
+  background: #ffffff;
+  color: var(--sh-text-1);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.sh-more-setting:hover {
+  background: var(--sh-field);
+}
+
+/* 服务器设置：封面上传与服务器密码 */
+.sh-server-set {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.sh-server-set-section + .sh-server-set-section {
+  padding-top: 20px;
+  border-top: 1px solid var(--sh-line-soft);
+}
+
+.sh-server-set-banner {
+  width: 100%;
+  height: 150px;
+  margin-top: 12px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--sh-field);
+  border: 1px solid var(--sh-line-soft);
+}
+
+.sh-server-set-banner img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.sh-server-set-banner-empty {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--sh-text-3);
+  font-size: 13px;
+}
+
+.sh-server-set-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.sh-server-set-status {
+  display: inline-block;
+  margin-left: 8px;
+  color: var(--sh-text-1);
+  font-weight: 500;
+}
+
 /* 密码弹窗 */
 .sh-modal-mask {
   position: fixed;
