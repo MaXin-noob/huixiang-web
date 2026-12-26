@@ -1,16 +1,15 @@
 # 回响 · 网页前端
 
-React 18 + TypeScript + Vite + [Semi Design](https://semi.design)。构建产物输出到 `dist/`，网关启动时会自动托管，同源访问。
+React 18 + TypeScript + Vite + [Semi Design](https://semi.design)。构建产物输出到 `dist/`，单独托管在 CloudBase（https://ts.xinmouren.cn）。
 
 ## 开发
 
 ```bash
-cd client
 npm install
 npm run dev          # http://localhost:5173，/ws 反代到 127.0.0.1:8080
 ```
 
-先起网关（见 `../README.md`），再起前端。反代后是同源请求，网关的 Origin 校验按主机名判断，`localhost` 开发照常通过。
+先起网关（见 [huixiang-gateway](https://github.com/MaXin-noob/huixiang-gateway) 的 README），再起前端。反代后是同源请求，网关的 Origin 校验按主机名判断，`localhost` 开发照常通过。
 
 ```bash
 npm run build        # tsc 类型检查 + 打包到 dist/
@@ -120,11 +119,11 @@ myTeamSpeak 的邮箱、密码、会话令牌、书签密钥和云书签内容**
 node test/shot.mjs http://127.0.0.1:8080/ shot.png 3000 "document.title"
 ```
 
-配合 `../gateway/test/listen.mjs` 可以验证浏览器真的把声音发出来了：
+配合网关仓库的 `gateway/test/listen.mjs` 可以验证浏览器真的把声音发出来了（下面命令假设网关仓库与本仓库同级、目录名为 `huixiang-gateway`）：
 
 ```bash
 # 终端 1：监听端先进同一频道
-node ../gateway/test/listen.mjs pi.animal26.site 9987 1 30
+node ../huixiang-gateway/gateway/test/listen.mjs pi.animal26.site 9987 1 30
 
 # 终端 2：用模拟麦克风打开页面、点开麦克风
 FAKE_MIC=1 node test/shot.mjs http://127.0.0.1:8080/ shot.png 3000 "..."

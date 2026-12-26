@@ -21,9 +21,6 @@ jobs:
     name: Client (Lint + 类型检查 + 构建)
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    defaults:
-      run:
-        working-directory: client
     steps:
       - uses: actions/checkout@v7
 
@@ -31,7 +28,7 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-          cache-dependency-path: client/package-lock.json
+          cache-dependency-path: package-lock.json
 
       - name: 安装依赖
         run: npm ci

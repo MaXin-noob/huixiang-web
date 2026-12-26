@@ -3,6 +3,7 @@ import { Toast } from '@douyinfe/semi-ui';
 import { showError } from './feedback';
 import { Gateway, tokenRequired } from './gateway';
 import { GATEWAY_ORIGIN, gatewayWsUrl } from './gatewayOrigin';
+import { gatewayWakeText, runGatewayWake, withGatewayTimeout } from './gatewayWake';
 import { PingWindow, type PingSample } from './pingStats';
 import {
   accountNickname,
@@ -183,6 +184,12 @@ export default function App() {
   const [webLive, setWebLive] = useState<WebLivePublisher[]>([]);
 
   const gatewayRef = useRef<Gateway | null>(null);
+  // 网关冷启动等待重试：gatewayWakeAttempt 显示「第 n 次」，0 表示没在重试。
+  const [gatewayWakeAttempt, setGatewayWakeAttempt] = useState(0);
+  const gatewayWakingRef = useRef(false);
+  const gatewayWakeSeq = useRef(0);
+  // 重试时被主动关掉的失败连接：它触发的 onClose 不算断线，不要清账号/报错。
+  const gatewayQuietCloseRef = useRef<Gateway | null>(null);
   const playerRef = useRef<VoicePlayer | null>(null);
   const micRef = useRef<MicSender | null>(null);
   const streamRef = useRef<StreamClient | null>(null);
@@ -372,17 +379,27 @@ export default function App() {
    * 里，关掉等于退出登录。刷新或关页才由浏览器收掉。
    */
   const openGateway = useCallback(
-    async (useToken: string): Promise<Gateway> => {
+    async (useToken: string, timeoutMs?: number): Promise<Gateway> => {
+      const waitOpen = (g: Gateway): Promise<void> =>
+        timeoutMs === undefined ? g.open() : withGatewayTimeout(g.open(), timeoutMs);
       const existing = gatewayRef.current;
       if (existing) {
         try {
-          await existing.open();
+          await waitOpen(existing);
           return existing;
         } catch (e) {
           if (gatewayRef.current === existing) gatewayRef.current = null;
+          // 重试要清掉失败连接：主动 close 掉的这条，onClose 不再当断线处理。
+          gatewayQuietCloseRef.current = existing;
+          try {
+            existing.close();
+          } catch {
+            /* 已经关掉了 */
+          }
           throw e;
         }
       }
+      let self: Gateway | null = null;
       const g = new Gateway(gatewayWsUrl(), useToken, {
         onIdentity: (v) => {
           if (guestConnectRef.current) store.setGuestIdentity(v);
@@ -573,6 +590,13 @@ export default function App() {
           }
         },
         onClose: (code) => {
+          // 重试期间被我们主动关掉的失败连接：onClose 是清理副作用，不是断线，别清账号/报错。
+          if (self !== null && gatewayQuietCloseRef.current === self) {
+            gatewayQuietCloseRef.current = null;
+            return;
+          }
+          // 网关冷启动重试期间的失败连接，由 openGatewayWithWake 继续处理，不按断线报错。
+          if (gatewayWakingRef.current && code !== 1008) return;
           // 掉线/关页前记一笔开关，重连后恢复
           {
             const s = stateRef.current;
@@ -601,16 +625,51 @@ export default function App() {
           else if (code !== 1000 && code !== 1005 && code !== 1001) setError('与网关的连接已断开（可能网关无响应），请刷新页面重试');
         },
       });
+      self = g;
       gatewayRef.current = g;
       try {
-        await g.open();
+        await waitOpen(g);
         return g;
       } catch (e) {
         if (gatewayRef.current === g) gatewayRef.current = null;
+        gatewayQuietCloseRef.current = g;
+        try {
+          g.close();
+        } catch {
+          /* 已经关掉了 */
+        }
         throw e;
       }
     },
     [talking, notifyMessage, startMic],
+  );
+
+  // 点登录 / 游客登录时给网关冷启动留窗口：open 失败或 15 秒没反应就隔 2.5 秒重开一次，
+  // 总窗口 90 秒。网关被叫醒后直接返回原来的 Gateway，登录流程接着往下走。
+  const openGatewayWithWake = useCallback(
+    async (useToken: string): Promise<Gateway> => {
+      const seq = ++gatewayWakeSeq.current;
+      gatewayWakingRef.current = true;
+      setGatewayWakeAttempt(0);
+      try {
+        return await runGatewayWake<Gateway>({
+          attempt: (timeoutMs) => openGateway(useToken, timeoutMs),
+          onRetry: (n) => {
+            if (gatewayWakeSeq.current !== seq) return;
+            setGatewayWakeAttempt(n);
+            Toast.info({ id: 'gateway-wake', content: gatewayWakeText(n), duration: 0 });
+          },
+          isCancelled: () => gatewayWakeSeq.current !== seq,
+        });
+      } finally {
+        if (gatewayWakeSeq.current === seq) {
+          gatewayWakingRef.current = false;
+          setGatewayWakeAttempt(0);
+          Toast.close('gateway-wake');
+        }
+      }
+    },
+    [openGateway],
   );
 
   // 页面一打开就把网关连上：浏览器若还带着「记住我」cookie，网关会在这条连接上恢复账号登录，
@@ -710,7 +769,7 @@ export default function App() {
       setChat([]);
       try {
         ensurePlayer();
-        const g = await openGateway(useToken);
+        const g = await openGatewayWithWake(useToken);
         streamRef.current?.reset();
         streamRef.current = new StreamClient({
           send: (m) => g.stream(m),
@@ -731,7 +790,7 @@ export default function App() {
         }
       }
     },
-    [ensurePlayer, talking, openGateway, account.email, account.username, announceLive],
+    [ensurePlayer, talking, openGatewayWithWake, account.email, account.username, announceLive],
   );
 
   const connect = useCallback(
@@ -878,7 +937,7 @@ export default function App() {
       }
       setAccount({ ...guestAccount(), phase: 'busy' });
       try {
-        const g = await openGateway(tokenNeeded ? token : '');
+        const g = await openGatewayWithWake(tokenNeeded ? token : '');
         g.accountLogin(email, password, otp);
       } catch (e) {
         setAccount(guestAccount());
@@ -888,7 +947,7 @@ export default function App() {
         }
       }
     },
-    [openGateway, token, tokenNeeded],
+    [openGatewayWithWake, token, tokenNeeded],
   );
 
   const accountLogout = useCallback(() => {
@@ -1277,6 +1336,7 @@ export default function App() {
           onAccountLogin={accountLogin}
           onAccountLogout={accountLogout}
           onAccountRefresh={accountRefresh}
+          gatewayWakeAttempt={gatewayWakeAttempt}
         />
       );
     }
@@ -1383,6 +1443,7 @@ export default function App() {
     tokenNeeded,
     token,
     connecting,
+    gatewayWakeAttempt,
     error,
     micOn,
     micLevel,

@@ -106,46 +106,45 @@ docker run -d --restart=always \
 | `ALLOWED_ORIGINS` | 空 | 允许的页面来源（前端静态页面 https://ts.xinmouren.cn），逗号分隔；留空只接受同源 |
 | `CHAT_HISTORY_DIR` | `chat-history` | 频道聊天历史落盘目录；不设则仅存内存 |
 
-前端在 `client`（React + Semi Design），构建产物（`client/dist`）是静态页面，单独托管在 CloudBase（https://ts.xinmouren.cn）；网关是独立容器（https://ts.server.xinmouren.cn）。开发与构建细节见 [client/README.md](client/README.md)。
+前端在仓库根目录（React + Semi Design），构建产物（`dist/`）是静态页面，单独托管在 CloudBase（https://ts.xinmouren.cn）；网关是独立容器（https://ts.server.xinmouren.cn）。开发与构建细节见 [FRONTEND.md](FRONTEND.md)。
 
 ## 项目结构
 
-本仓库只包含前端代码（**client**）；网关和协议栈已拆分到 [huixiang-gateway](https://github.com/MaXin-noob/huixiang-gateway)，下面结构图中的 gateway/、tsproto/、deploy/ 等见网关仓库。
+本仓库只包含前端代码（根目录 `src/` 与构建配置）；网关和协议栈已拆分到 [huixiang-gateway](https://github.com/MaXin-noob/huixiang-gateway)，下面结构图中的 gateway/、tsproto/、deploy/ 等见网关仓库。
 
 ```text
 huixiang-web/
-├─ client/                 前端：React 18 + TypeScript + Vite + Semi Design
-│  ├─ index.html
-│  ├─ vite.config.ts
-│  ├─ public/              静态资源、PWA 图标、manifest、Service Worker
-│  └─ src/
-│     ├─ main.tsx          入口（生产构建下注册 Service Worker）
-│     ├─ App.tsx           应用根组件：连接生命周期、账号 / 语音 / 串流状态、聊天历史
-│     ├─ gateway.ts        与网关的 WebSocket 通信、请求/推送分发
-│     ├─ protocol.ts       前后端共享的消息类型、本地存储、频道树工具
-│     ├─ account.ts        账号错误码、头像裁切与 HTTP 上传/删除
-│     ├─ files.ts          频道文件字节（HTTP 下载 / 上传）
-│     ├─ chatHistory.ts    频道聊天历史（IndexedDB，300 条 / 90 天）
-│     ├─ presence.ts       成员进出提示（快照 diff）
-│     ├─ talking.ts        按语音帧音量判读谁在说话
-│     ├─ stream.ts         屏幕串流（WebRTC）
-│     ├─ notify.ts         桌面通知（Notification API）
-│     ├─ ui.ts             头像逐级回退、首字母、稳定配色
-│     ├─ audio/            语音采集与播放（mic.ts、player.ts、capture-worklet.js、cues.ts、gain.ts、context.ts）
-│     ├─ styles.css
-│     └─ components/       界面组件
-│        ├─ ConnectPage.tsx   登录 / 游客连接、云书签、访问口令、最近连接
-│        ├─ ServerHome.tsx    服务器页：频道列表、成员、聊天、控制条、文件 / 好友抽屉
-│        ├─ FilesPanel.tsx    频道文件区（右侧抽屉）
-│        ├─ FriendsPanel.tsx  好友与云聊天（右侧抽屉）
-│        ├─ StreamPanel.tsx   串流画面与工具条
-│        ├─ UserCard.tsx      成员资料卡
-│        ├─ UserAvatar.tsx    圆形头像（多地址逐级回退）
-│        ├─ VolumePopover.tsx 音量滑块
-│        ├─ AwayPopover.tsx   暂离设置
-│        ├─ ChannelIcon.tsx   频道图标
-│        ├─ PeekGuard.tsx     登录页「捂眼」动画
-│        └─ PresenceToasts.tsx 成员进出提示（aria-live）
+├─ index.html
+├─ vite.config.ts
+├─ public/                 静态资源、PWA 图标、manifest、Service Worker
+├─ src/                    前端：React 18 + TypeScript + Vite + Semi Design
+│  ├─ main.tsx             入口（生产构建下注册 Service Worker）
+│  ├─ App.tsx              应用根组件：连接生命周期、账号 / 语音 / 串流状态、聊天历史
+│  ├─ gateway.ts           与网关的 WebSocket 通信、请求/推送分发
+│  ├─ protocol.ts          前后端共享的消息类型、本地存储、频道树工具
+│  ├─ account.ts           账号错误码、头像裁切与 HTTP 上传/删除
+│  ├─ files.ts             频道文件字节（HTTP 下载 / 上传）
+│  ├─ chatHistory.ts       频道聊天历史（IndexedDB，300 条 / 90 天）
+│  ├─ presence.ts          成员进出提示（快照 diff）
+│  ├─ talking.ts           按语音帧音量判读谁在说话
+│  ├─ stream.ts            屏幕串流（WebRTC）
+│  ├─ notify.ts            桌面通知（Notification API）
+│  ├─ ui.ts                头像逐级回退、首字母、稳定配色
+│  ├─ audio/               语音采集与播放（mic.ts、player.ts、capture-worklet.js、cues.ts、gain.ts、context.ts）
+│  ├─ styles.css
+│  └─ components/          界面组件
+│     ├─ ConnectPage.tsx   登录 / 游客连接、云书签、访问口令、最近连接
+│     ├─ ServerHome.tsx    服务器页：频道列表、成员、聊天、控制条、文件 / 好友抽屉
+│     ├─ FilesPanel.tsx    频道文件区（右侧抽屉）
+│     ├─ FriendsPanel.tsx  好友与云聊天（右侧抽屉）
+│     ├─ StreamPanel.tsx   串流画面与工具条
+│     ├─ UserCard.tsx      成员资料卡
+│     ├─ UserAvatar.tsx    圆形头像（多地址逐级回退）
+│     ├─ VolumePopover.tsx 音量滑块
+│     ├─ AwayPopover.tsx   暂离设置
+│     ├─ ChannelIcon.tsx   频道图标
+│     ├─ PeekGuard.tsx     登录页「捂眼」动画
+│     └─ PresenceToasts.tsx 成员进出提示（aria-live）
 │
 ├─ gateway/                网关：Kotlin + Ktor + Netty（纯 JVM 服务）
 │  ├─ src/main/kotlin/web/
@@ -180,7 +179,7 @@ huixiang-web/
 └─ CHANGELOG.md / LICENSE / PRIVACY.md / README.md
 ```
 
-- **`client/`**：浏览器前端，构建产物 `client/dist` 单独托管在 CloudBase（https://ts.xinmouren.cn）。
+- **仓库根目录前端**：浏览器前端源码（`src/`、`index.html`、`vite.config.ts` 等），构建产物 `dist/` 单独托管在 CloudBase（https://ts.xinmouren.cn）。
 - **`gateway/`**：WebSocket / HTTP 网关，负责浏览器连接、会话管理、文件路由；构建时通过 `kotlin.srcDir` 直接引用 `tsproto` 源码，因此两者需一起构建。
 - **`tsproto/`**：TeamSpeak 协议栈，独立、无 Android 依赖，可单独复用。其协议实现移植自开源项目 [PocketTS](https://github.com/korppujauho/pocketts)（详见文末「[致谢](#致谢)」）。
 - 运行时会在工作目录下生成 `chat-history/`（频道聊天历史，可用 `CHAT_HISTORY_DIR` 改到别处）。

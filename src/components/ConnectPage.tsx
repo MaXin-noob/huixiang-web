@@ -3,6 +3,7 @@ import { Button, Checkbox, Input, Tabs, Toast } from '@douyinfe/semi-ui';
 import { showError } from '../feedback';
 import { IconAlertCircle, IconGlobe, IconKey, IconLock, IconServer, IconUser } from '@douyinfe/semi-icons';
 import { accountErrorText } from '../account';
+import { gatewayWakeText } from '../gatewayWake';
 import {
   effectiveNickname,
   store,
@@ -41,6 +42,7 @@ interface Props {
   onAccountLogin: (email: string, password: string, otp: string) => void;
   onAccountLogout: () => void;
   onAccountRefresh: () => void;
+  gatewayWakeAttempt: number;
 }
 
 const inputStyle = { height: 48 };
@@ -166,6 +168,7 @@ export default function ConnectPage({
   onAccountLogin,
   onAccountLogout,
   onAccountRefresh,
+  gatewayWakeAttempt,
 }: Props) {
   const [address, setAddressState] = useState(lastAddress);
   const setAddress = (next: string) => {
@@ -332,7 +335,7 @@ export default function ConnectPage({
     if (!loggingInRef.current) return;
     // 登录尝试到此结束就该复位：账号登录成功（signedIn）、myTeamSpeak 报错（account.error），
     // 或者网关这层先失败了（比如网关口令不对，error 有值）。不带上 error 的话，口令错误时
-    // 不会产生 account.error，按钮会一直「正在登录…」直到 15 秒兜底，看着就像卡死。
+    // 不会产生 account.error，按钮会一直「正在登录…」，看着就像卡死。
     if (signedIn || account.error || error) {
       loggingInRef.current = false;
       setLoggingIn(false);
@@ -346,6 +349,7 @@ export default function ConnectPage({
       submit();
       return;
     }
+    if (loggingInRef.current) return; // 一句登录已经在进行（或在等网关冷启动），别开第二次
     if (!canLogin) return;
     lastAccountError.current = null;
     lastError.current = null;
@@ -353,16 +357,19 @@ export default function ConnectPage({
     loggingInRef.current = true;
     setLoggingIn(true);
     Toast.info({ id: 'login-pending', content: '正在登录…', duration: 10 });
-    // 兜底：网关没回话（比如网关口令不对，连网关都开不起来）也别让按钮一直转
-    window.setTimeout(() => {
-      if (!loggingInRef.current) return;
-      loggingInRef.current = false;
-      setLoggingIn(false);
-      setLoginError('登录超时：网关没有响应，请稍后重试或刷新页面');
-      closeLoginToast();
-    }, 15000);
+    // 网关可能正在冷启动（云托管缩容到 0）：不再用 15 秒定时器判死，由 App 的
+    // openGatewayWithWake 自动等待重试（90 秒窗口），期间显示「正在唤醒网关，请稍候…（第 n 次）」。
+    // 网关就绪后 openGateway 会返回同一个 Gateway，accountLogin 接着发，不用用户再点。
     onAccountLogin(accountEmail.trim(), accountPassword, otp.trim());
   };
+
+  // 网关冷启动重试期间常驻的提示：「正在唤醒网关，请稍候…（第 n 次）」
+  const wakeNotice =
+    gatewayWakeAttempt > 0 ? (
+      <div className="login-hint" role="status">
+        {gatewayWakeText(gatewayWakeAttempt)}
+      </div>
+    ) : null;
 
   // 服务器地址 + 口令，两个页签都要用，提出来省得抄一遍
   const addressField = (
@@ -555,6 +562,7 @@ export default function ConnectPage({
                       {connecting ? '正在进入服务器…' : `以 ${account.username || account.email} 身份进入服务器`}
                     </Button>
               {tokenField}
+              {wakeNotice}
               {loginError && (
               <div className="login-error" role="alert">
                 <IconAlertCircle size="small" />
@@ -731,6 +739,7 @@ export default function ConnectPage({
               </>
             )}
 
+            {wakeNotice}
             {loginError && (
               <div className="login-error" role="alert">
                 <IconAlertCircle size="small" />

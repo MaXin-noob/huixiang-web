@@ -1,7 +1,7 @@
 # 依赖与构建产物
-client/node_modules/
-client/dist/
-client/tsconfig.tsbuildinfo
+node_modules/
+dist/
+tsconfig.tsbuildinfo
 gateway/build/
 gateway/.gradle/
 gateway/.kotlin/
