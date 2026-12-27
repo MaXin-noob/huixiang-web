@@ -561,7 +561,11 @@ export default function App() {
                 time: line.time,
                 from: line.from,
                 name: line.name,
+                uid: line.fromUid,
                 text: line.text,
+                avatar: line.avatar,
+                avatarName: line.avatarName,
+                myTeamSpeakAvatar: line.myTeamSpeakAvatar,
               });
             }
           }
@@ -579,7 +583,11 @@ export default function App() {
             time: l.time,
             from: l.from,
             name: l.name,
+            fromUid: l.uid,
             text: l.text,
+            avatar: l.avatar,
+            avatarName: l.avatarName,
+            myTeamSpeakAvatar: l.myTeamSpeakAvatar,
           }));
           if (lines.length) setHistoryLines((prev) => mergeLines(prev, lines));
           moreRef.current.gateway = msg.more;
@@ -1171,7 +1179,11 @@ export default function App() {
         time: l.time,
         from: l.from,
         name: l.name,
+        fromUid: l.uid,
         text: l.text,
+        avatar: l.avatar,
+        avatarName: l.avatarName,
+        myTeamSpeakAvatar: l.myTeamSpeakAvatar,
       }));
       if (local.length) setHistoryLines((prev) => mergeLines(prev, local));
       moreRef.current.local = page.more;

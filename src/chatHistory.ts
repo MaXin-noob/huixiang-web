@@ -11,6 +11,9 @@ export interface HistoryLine {
   name: string;
   uid?: string;
   text: string;
+  avatar?: string;
+  avatarName?: string;
+  myTeamSpeakAvatar?: string;
 }
 
 export interface HistoryPage {
@@ -133,15 +136,50 @@ function serial<T>(task: () => Promise<T>): Promise<T> {
 
 const key = (line: { time: number; from: number; text: string }) => `${line.time}|${line.from}|${line.text}`;
 
-/** 按时间排序并去重：同一个服务器的两份来源（本地和网关）可能重叠。 */
-export function mergeLines<T extends { time: number; from: number; text: string }>(a: T[], b: T[]): T[] {
-  const seen = new Set<string>();
+interface MergeableLine {
+  time: number;
+  from: number;
+  text: string;
+  uid?: string;
+  fromUid?: string;
+  avatar?: string;
+  avatarName?: string;
+  myTeamSpeakAvatar?: string;
+  peerUid?: string;
+  peerName?: string;
+}
+
+/** 同一条消息的多个副本里，保留先到者的内容，只把后到者缺失的头像/UID 元数据补进来。 */
+function mergeMeta<T extends MergeableLine>(base: T, incoming: T): T {
+  let out = base;
+  if (!out.uid && incoming.uid) out = { ...out, uid: incoming.uid };
+  if (!out.fromUid && incoming.fromUid) out = { ...out, fromUid: incoming.fromUid };
+  if (!out.avatar && incoming.avatar) out = { ...out, avatar: incoming.avatar };
+  if (!out.avatarName && incoming.avatarName) out = { ...out, avatarName: incoming.avatarName };
+  if (!out.myTeamSpeakAvatar && incoming.myTeamSpeakAvatar) {
+    out = { ...out, myTeamSpeakAvatar: incoming.myTeamSpeakAvatar };
+  }
+  if (!out.peerUid && incoming.peerUid) out = { ...out, peerUid: incoming.peerUid };
+  if (!out.peerName && incoming.peerName) out = { ...out, peerName: incoming.peerName };
+  return out;
+}
+
+/**
+ * 按时间排序并去重：同一个服务器的两份来源（本地和网关）可能重叠。
+ * 重叠时合并双方缺失的 UID/头像元数据，而不是丢弃后到的那一条。
+ */
+export function mergeLines<T extends MergeableLine>(a: T[], b: T[]): T[] {
+  const at = new Map<string, number>();
   const out: T[] = [];
   for (const line of [...a, ...b]) {
     const k = key(line);
-    if (seen.has(k)) continue;
-    seen.add(k);
-    out.push(line);
+    const idx = at.get(k);
+    if (idx === undefined) {
+      at.set(k, out.length);
+      out.push(line);
+      continue;
+    }
+    out[idx] = mergeMeta(out[idx], line);
   }
   out.sort((x, y) => x.time - y.time || x.from - y.from);
   return out;
@@ -170,7 +208,6 @@ export function appendLine(server: string, cid: number, line: HistoryLine): void
   void serial(async () => {
     const k = rowKey(server, cid);
     const row = (await readRow(k)) ?? { key: k, server, cid, lines: [] };
-    if (row.lines.some((l) => key(l) === key(line))) return;
     row.lines = trim(mergeLines(row.lines, [line]));
     await writeRow(row);
   }).catch(() => undefined);

@@ -226,7 +226,17 @@ export interface PokeMessage {
 export interface HistoryMessage {
   t: 'history';
   channel: number;
-  lines: Array<{ time: number; from: number; name: string; uid?: string; text: string }>;
+  lines: Array<{
+    time: number;
+    from: number;
+    name: string;
+    uid?: string;
+    text: string;
+    /** 缓存中带出的头像元数据；老网关或老记录可能没有。 */
+    avatar?: string;
+    avatarName?: string;
+    myTeamSpeakAvatar?: string;
+  }>;
   /** 还能继续往上翻。 */
   more: boolean;
 }

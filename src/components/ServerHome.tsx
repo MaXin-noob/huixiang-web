@@ -82,7 +82,7 @@ import {
   type State,
   type WebLivePublisher,
 } from '../protocol';
-import { avatarColor, avatarSources, initial } from '../ui';
+import { avatarColor, avatarSources, initial, resolveChatLines } from '../ui';
 import { gatewayUrl } from '../gatewayOrigin';
 import { convertShortcodes, isEmojiOnly, EMOJI_LIST } from '../emoji';
 import VolumePopover from './VolumePopover';
@@ -439,7 +439,7 @@ function cleanChannelDescription(text: string): string {
 export default function ServerHome(props: Props) {
   const {
     state,
-    chat,
+    chat: chatProp,
     chatMore,
     chatBusy,
     onLoadMoreChat,
@@ -520,6 +520,11 @@ export default function ServerHome(props: Props) {
 
   const connected = state.phase === 'connected';
   const ownChannelNode = useMemo(() => findChannelSafe(state.tree, state.ownChannel), [state.tree, state.ownChannel]);
+  // 历史记录存的是旧 clientId；重连后按稳定 UID 对齐当前成员，补全头像字段后再渲染。
+  const chat = useMemo(
+    () => resolveChatLines(chatProp, state.tree, state.ownId),
+    [chatProp, state.tree, state.ownId],
+  );
   const channelName = ownChannelNode ? ownChannelNode.display || ownChannelNode.name : '频道';
   const channelDesc = ownChannelNode ? cleanChannelDescription(ownChannelNode.description ?? '') : '';
   // 当前频道里正在直播的人（原生 P2P 或网页直播），用于频道头显示多人同时直播
