@@ -1,0 +1,353 @@
+/* 整页设置页（参考 KUKO 的顶栏 + 左侧分类 + 右侧滚动布局） */
+.us-settings-page {
+  --us-brand: #00b42a;
+  --us-brand-deep: #007a1d;
+  --us-brand-soft: #e9f7ec;
+  --us-brand-line: #9fd6ac;
+  --us-text: #15171c;
+  --us-text-2: #4c515b;
+  --us-text-3: #7a808c;
+  --us-line: #e8edf3;
+  position: fixed;
+  inset: 0;
+  z-index: 900;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  background: #f4f6f8;
+  color: var(--us-text);
+  font-family: inherit;
+  font-size: 14px;
+}
+
+.us-settings-topbar {
+  flex: 0 0 52px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 16px;
+  background: #fff;
+  border-bottom: 1px solid #dfe7ef;
+  box-sizing: border-box;
+}
+
+.us-settings-close.semi-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--us-text-2);
+  transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.us-settings-close.semi-button:hover {
+  background: #edf2f7;
+  color: var(--us-text);
+}
+
+.us-settings-close.semi-button:active {
+  background: #e2e9f0;
+  color: var(--us-text);
+}
+
+.us-settings-close.semi-button .semi-icon {
+  font-size: 20px;
+  color: inherit;
+}
+
+.us-settings-title {
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--us-text);
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.us-settings-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: 20px;
+  width: 100%;
+  max-width: 1120px;
+  margin: 0 auto;
+  padding: 18px 20px 24px;
+  box-sizing: border-box;
+  overflow: hidden;
+}
+
+.us-settings-nav {
+  flex: 0 0 200px;
+  align-self: flex-start;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px;
+  background: #fff;
+  border: 1px solid var(--us-line);
+  border-radius: 12px;
+  box-sizing: border-box;
+}
+
+.us-settings-page .us-settings-nav-item {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #5c6a7a;
+  font-family: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.us-settings-page .us-settings-nav-item:hover {
+  background: #f2f7fa;
+}
+
+.us-settings-page .us-settings-nav-item.is-active {
+  background: var(--us-brand-soft);
+  color: var(--us-brand-deep);
+  font-weight: 600;
+}
+
+.us-settings-page .us-settings-nav-item .semi-icon {
+  flex: 0 0 auto;
+}
+
+.us-settings-content {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 4px 8px 2px;
+}
+
+.us-cat-block {
+  margin: 0 0 16px;
+  padding: 20px 22px;
+  background: #fff;
+  border: 1px solid var(--us-line);
+  border-radius: 12px;
+  box-sizing: border-box;
+  scroll-margin-top: 12px;
+}
+
+.us-cat-block:last-child {
+  margin-bottom: 4px;
+}
+
+.us-category-head {
+  margin: 0 0 16px;
+}
+
+.us-category-title {
+  margin: 0;
+  color: #1c2736;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.us-category-desc {
+  margin: 4px 0 0;
+  color: #8b95a5;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.us-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 20px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid #edf0f4;
+}
+
+.us-section:last-child {
+  margin-bottom: 0;
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.us-section-title {
+  margin: 0;
+  color: #1c2736;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.us-desc {
+  margin: 0;
+  color: #8b95a5;
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.us-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.us-row > .semi-input-wrapper {
+  flex: 1;
+  min-width: 0;
+}
+
+/* 设置页内 Semi Input 统一圆角，与现有的浅色输入框一致 */
+.us-settings-page .semi-input-wrapper,
+.us-settings-page .semi-input-wrapper:hover,
+.us-settings-page .semi-input-wrapper:focus-within,
+.us-settings-page .semi-input-wrapper.semi-input-wrapper-focus {
+  border-radius: 8px;
+}
+
+.us-settings-page .semi-input-wrapper {
+  overflow: hidden;
+}
+
+.us-settings-page .semi-input-wrapper .semi-input {
+  border-radius: 8px;
+}
+
+.us-avatar-row {
+  margin-top: 2px;
+}
+
+.us-avatar-row .sh-set-desc {
+  margin-top: 3px;
+}
+
+/* 两个通知开关强制使用同一套尺寸/颜色，避免 disabled 或主题叠加造成外观差异 */
+.us-settings-page .us-notify-switch.semi-switch {
+  flex: 0 0 auto;
+  width: 40px;
+  height: 24px;
+  min-width: 40px;
+  border: 0;
+  border-radius: 12px;
+  background-color: #d6dbe2;
+  box-shadow: inset 0 0 0 1px rgba(20, 24, 31, 0.04);
+  transition: background-color 0.16s ease, opacity 0.16s ease;
+}
+
+.us-settings-page .us-notify-switch.semi-switch:hover {
+  background-color: #c6ccd4;
+}
+
+.us-settings-page .us-notify-switch.semi-switch.semi-switch-checked {
+  background-color: var(--us-brand);
+}
+
+.us-settings-page .us-notify-switch.semi-switch.semi-switch-checked:hover {
+  background-color: #009f25;
+}
+
+.us-settings-page .us-notify-switch.semi-switch.semi-switch-disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.us-settings-page .us-notify-switch.semi-switch.semi-switch-disabled:hover {
+  background-color: #d6dbe2;
+}
+
+.us-settings-page .us-notify-switch.semi-switch.semi-switch-checked.semi-switch-disabled:hover {
+  background-color: var(--us-brand);
+}
+
+.us-setting-row {
+  align-items: flex-start;
+}
+
+.us-version-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+}
+
+.us-version-row + .us-version-row {
+  border-top: 1px solid #f0f2f6;
+}
+
+.us-version-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.us-version-label {
+  color: #374151;
+  font-size: 14px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.us-version-value {
+  color: #8b95a5;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.us-settings-check-update.semi-button {
+  flex: 0 0 auto;
+  width: auto;
+  color: var(--us-brand-deep);
+  font-size: 13px;
+}
+
+@media (max-width: 760px) {
+  .us-settings-body {
+    flex-direction: column;
+    gap: 12px;
+    padding: 12px;
+  }
+
+  .us-settings-nav {
+    flex: 0 0 auto;
+    flex-direction: row;
+    width: 100%;
+    overflow-x: auto;
+    padding: 6px;
+  }
+
+  .us-settings-page .us-settings-nav-item {
+    width: auto;
+    flex: 0 0 auto;
+    white-space: nowrap;
+  }
+
+  .us-settings-content {
+    overflow-y: auto;
+    padding: 0 2px 4px;
+  }
+
+  .us-cat-block {
+    padding: 16px;
+  }
+}

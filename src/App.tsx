@@ -43,6 +43,7 @@ import { StreamClient, initialStreamState, type StreamState, type LiveClarity } 
 import { fetchLiveKitToken, reportLivePublishing } from './weblive';
 import { buildLiveUrl, buildShareUrl, decodeShare, encodeShare } from './shareLink';
 import { notifyPermission, notifySupported, requestNotifyPermission, showMessageNotice } from './notify';
+import { getHuiXiangClient } from './clientEnv';
 import { playJoinCue, playLeaveCue } from './audio/cues';
 import { diffPresence, type PresenceBaseline } from './presence';
 import { avatarSources } from './ui';
@@ -79,6 +80,7 @@ function webCodecsUnsupportedTip(): string {
 }
 
 export default function App() {
+  const clientDetected = useMemo(() => getHuiXiangClient() !== null, []);
   const [tokenNeeded, setTokenNeeded] = useState(false);
   // 口令要求是否已经问过网关。自动恢复登录要等它，否则会拿空口令白连一次。
   const [tokenChecked, setTokenChecked] = useState(false);
@@ -148,12 +150,38 @@ export default function App() {
 
   // 桌面通知：有新消息时弹系统通知。开关存本地，但真正的权限在浏览器手里——
   // 存了「开」而权限被撤销时按关处理，免得开关看着是开的却弹不出来。
-  const [notifyOn, setNotifyOn] = useState(
-    () => store.notify() && notifyPermission() === 'granted',
-  );
+  // 桌面客户端没有历史偏好时默认开启，并在挂载后自动申请通知权限；浏览器保持默认关闭。
+  const [notifyPermissionState, setNotifyPermissionState] = useState<
+    NotificationPermission | 'unsupported'
+  >(() => notifyPermission());
+  const [notifyOn, setNotifyOn] = useState(() => {
+    if (notifyPermission() !== 'granted') return false;
+    const pref = store.notifyPreference();
+    return pref === true || (pref === null && clientDetected);
+  });
+  const clientNotifyInitRef = useRef<Promise<NotificationPermission | 'unsupported'> | null>(null);
   // 网关回调是长生命周期闭包，读不到最新的 notifyOn，用 ref 兜住
   const notifyOnRef = useRef(notifyOn);
   notifyOnRef.current = notifyOn;
+  useEffect(() => {
+    if (!clientDetected || store.notifyPreference() === false) return;
+    if (notifyPermission() !== 'default') return;
+    if (!clientNotifyInitRef.current) {
+      clientNotifyInitRef.current = requestNotifyPermission();
+    }
+    let active = true;
+    void clientNotifyInitRef.current.then((p) => {
+      if (!active) return;
+      setNotifyPermissionState(p);
+      if (p === 'granted' && store.notifyPreference() !== false) {
+        store.setNotify(true);
+        setNotifyOn(true);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [clientDetected]);
 
   // 开播时是否自动在频道发一条直播提示（默认开）。同样用 ref 供长生命周期回调读取。
   const [liveNotifyOn, setLiveNotifyOn] = useState(() => store.liveNotify());
@@ -1054,20 +1082,30 @@ export default function App() {
     if (notifyOn) {
       store.setNotify(false);
       setNotifyOn(false);
+      setNotifyPermissionState(notifyPermission());
       return;
     }
     const p = await requestNotifyPermission();
+    setNotifyPermissionState(p);
     if (p === 'granted') {
       store.setNotify(true);
       setNotifyOn(true);
     } else if (p === 'denied') {
-      showError('浏览器拒绝了通知权限，请在地址栏的站点设置里允许通知后再试');
+      showError(
+        clientDetected
+          ? '系统通知权限被拒绝，请在 Windows 系统设置中允许回响发送通知后再试'
+          : '浏览器拒绝了通知权限，请在地址栏的站点设置里允许通知后再试',
+      );
     } else if (p === 'unsupported') {
-      showError('这个浏览器不支持通知（需要 HTTPS 或 localhost 打开）');
+      showError(
+        clientDetected
+          ? '当前客户端环境不支持桌面通知'
+          : '这个浏览器不支持通知（需要 HTTPS 或 localhost 打开）',
+      );
     } else {
       Toast.warning('没有拿到通知权限');
     }
-  }, [notifyOn]);
+  }, [notifyOn, clientDetected]);
 
   // 切换「开播时在聊天通知」。纯本地开关，无需浏览器权限。
   const toggleLiveNotify = useCallback(() => {
@@ -1382,6 +1420,7 @@ export default function App() {
         webLive={webLive}
         notifyOn={notifyOn}
         notifySupported={notifySupported()}
+        notifyPermissionState={notifyPermissionState}
         onToggleNotify={toggleNotify}
         liveNotifyOn={liveNotifyOn}
         onToggleLiveNotify={toggleLiveNotify}
@@ -1459,6 +1498,7 @@ export default function App() {
     streamState,
     webLive,
     notifyOn,
+    notifyPermissionState,
     toggleNotify,
     liveNotifyOn,
     toggleLiveNotify,

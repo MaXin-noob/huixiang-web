@@ -23,7 +23,6 @@ import {
   SideSheet,
   Slider,
   Space,
-  Switch,
   Tag,
   TextArea,
   Toast,
@@ -67,7 +66,6 @@ import {
   findMember,
   flatten,
   memberKey,
-  POKE_TEXT_MAX,
   type AccountState,
   type ChannelCreate,
   type ChannelKind,
@@ -95,6 +93,7 @@ import ChannelIcon from './ChannelIcon';
 import FilesPanel from './FilesPanel';
 import FriendsPanel from './FriendsPanel';
 import ChatAttachment from './ChatAttachment';
+import SettingsPage from './SettingsPage';
 import { encodeAttachment, parseAttachment, encodeChannelPicture, parseChannelPicture, parseMyTsFile, type ChatAttachmentInfo } from '../chatAttach';
 import { formatBytes, uploadFile } from '../files';
 import { makeChannelIconPng } from '../iconImage';
@@ -222,6 +221,8 @@ interface Props {
   notifyOn?: boolean;
   /** 浏览器是否支持桌面通知。 */
   notifySupported?: boolean;
+  /** 当前通知权限状态，用于在设置页给出清晰提示。 */
+  notifyPermissionState?: NotificationPermission | 'unsupported';
   /** 切换桌面通知（打开时会申请浏览器权限）。 */
   onToggleNotify?: () => void;
   /** 开播时是否自动在当前频道发一条直播提示（含观看链接）。 */
@@ -499,6 +500,7 @@ export default function ServerHome(props: Props) {
     onPrivately,
     notifyOn = false,
     notifySupported = false,
+    notifyPermissionState = 'default',
     onToggleNotify,
     liveNotifyOn = true,
     onToggleLiveNotify,
@@ -1998,45 +2000,12 @@ export default function ServerHome(props: Props) {
         </div>
       </SideSheet>
 
-      <SideSheet
-        title="设置"
-        visible={settingsOpen}
-        onCancel={() => setSettingsOpen(false)}
-        width={430}
-        placement="right"
-        className="files-sheet"
-      >
-        <div className="files-body sh-settings">
-          <div className="files-sub">个人资料</div>
-          <div className="sh-set-row">
-            <div className="sh-set-row-text">
-              <div className="sh-set-label">昵称</div>
-              <div className="sh-set-desc">修改后在服务器和所有客户端（含官方客户端）都会同步显示。</div>
-            </div>
-          </div>
-          <div className="sh-nick-row">
-            <Input
-              value={nicknameDraft}
-              onChange={(v) => setNicknameDraft(v)}
-              placeholder="输入新的昵称"
-              maxLength={NICKNAME_MAX}
-              showClear
-              aria-label="昵称"
-              onEnterPress={saveNickname}
-            />
-            <Button
-              theme="solid"
-              type="primary"
-              disabled={
-                !nicknameDraft.trim() ||
-                nicknameDraft.trim() === (ownMember?.nickname ?? state.nickname ?? '')
-              }
-              onClick={saveNickname}
-            >
-              保存
-            </Button>
-          </div>
-          <div className="sh-avatar-row">
+      {settingsOpen && (
+        <SettingsPage
+          account={account}
+          state={state}
+          ownMemberName={ownMember?.nickname ?? state.nickname ?? ''}
+          avatar={
             <Avatar
               id={state.ownId}
               name={ownMember?.nickname || state.nickname || account.username || '我'}
@@ -2045,140 +2014,35 @@ export default function ServerHome(props: Props) {
               accountAvatar={account.avatarUrl}
               size={64}
             />
-            <div className="sh-avatar-info">
-              <div className="sh-set-label">
-                {account.phase === 'signedIn' ? account.username || state.nickname : state.nickname || '游客'}
-              </div>
-              <div className="sh-set-desc">
-                {account.phase === 'signedIn'
-                  ? account.email || '设置一张头像，服务器与其他客户端都能看到。'
-                  : '游客身份没有账号头像，登录 myTeamSpeak 后即可上传。'}
-              </div>
-              {account.phase === 'signedIn' && (
-                <div className="sh-avatar-actions">
-                  <input ref={avatarFileRef} type="file" accept="image/*" hidden onChange={onAvatarFile} />
-                  <Button size="small" disabled={avatarBusy} onClick={pickAvatar}>
-                    {account.avatarUrl ? '更换头像' : '上传头像'}
-                  </Button>
-                  {account.avatarUrl && (
-                    <Button size="small" type="danger" disabled={avatarBusy} onClick={confirmRemoveAvatar}>
-                      删除头像
-                    </Button>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-          {account.phase !== 'signedIn' && (
-            <div className="sh-set-hint">提示：头像属于 myTeamSpeak 账号，先在连接页登录后再来设置。</div>
-          )}
-
-          <div className="files-sub">离开消息</div>
-          <div className="sh-set-row">
-            <div className="sh-set-row-text">
-              <div className="sh-set-label">离开消息</div>
-              <div className="sh-set-desc">
-                暂离后别人把鼠标悬停在你的名字上时会看到这条留言；留空则不显示。
-              </div>
-            </div>
-          </div>
-          <div className="sh-nick-row">
-            <Input
-              value={awayMsgDraft}
-              onChange={(v) => setAwayMsgDraft(v)}
-              placeholder="例如：吃饭去了，一会儿回来"
-              maxLength={120}
-              showClear
-              aria-label="离开消息"
-              onEnterPress={saveAwayMessage}
-            />
-            <Button
-              theme="solid"
-              type="primary"
-              disabled={awayMsgDraft.trim() === awayMessage.trim()}
-              onClick={saveAwayMessage}
-            >
-              保存
-            </Button>
-          </div>
-
-          <div className="files-sub">通知</div>
-          <div className="sh-set-row">
-            <div className="sh-set-row-text">
-              <div className="sh-set-label">桌面通知</div>
-              <div className="sh-set-desc">收到私聊或不在当前频道的新消息时，弹出系统通知。</div>
-            </div>
-            <Switch
-              checked={notifyOn}
-              disabled={!notifySupported}
-              onChange={() => onToggleNotify?.()}
-              aria-label="桌面通知"
-            />
-          </div>
-          {!notifySupported && (
-            <div className="sh-set-hint">当前浏览器不支持桌面通知（需要 HTTPS 或 localhost 打开）。</div>
-          )}
-
-          <div className="sh-set-row">
-            <div className="sh-set-row-text">
-              <div className="sh-set-label">开播时在聊天通知</div>
-              <div className="sh-set-desc">开始网页直播后，自动在当前频道发一条带观看链接的消息，方便其他客户端的人点开观看。</div>
-            </div>
-            <Switch
-              checked={liveNotifyOn}
-              onChange={() => onToggleLiveNotify?.()}
-              aria-label="开播时在聊天通知"
-            />
-          </div>
-
-          <div className="files-sub">戳一戳</div>
-          <div className="sh-set-row">
-            <div className="sh-set-row-text">
-              <div className="sh-set-label">戳一戳消息</div>
-              <div className="sh-set-desc">
-                别人被你戳时看到的内容；留空则显示默认的「戳了你一下」。
-              </div>
-            </div>
-          </div>
-          <Input
-            value={pokeText}
-            onChange={(v) => onPokeText?.(v)}
-            placeholder="戳了你一下"
-            maxLength={POKE_TEXT_MAX}
-            showClear
-            aria-label="戳一戳消息"
-          />
-
-          <div className="files-sub">语音</div>
-          <div className="sh-set-row">
-            <div className="sh-set-row-text">
-              <div className="sh-set-label">说话方式</div>
-              <div className="sh-set-desc">
-                自动：检测到人声才发送；常开：一直发送；按住说话：按住空格键或左栏底部的麦克风按钮时才发送。
-              </div>
-            </div>
-          </div>
-          <RadioGroup
-            className="sh-mode-group"
-            type="button"
-            value={micMode}
-            aria-label="说话方式"
-            onChange={(e) => onMicMode?.(e.target.value as MicMode)}
-          >
-            <Radio value="auto">自动</Radio>
-            <Radio value="open">常开</Radio>
-            <Radio value="ptt">按住说话</Radio>
-          </RadioGroup>
-          {micMode === 'ptt' && (
-            <div className="sh-set-hint sh-ptt-hint">
-              {micOn && micGain > 0
-                ? '按住空格键（或左栏底部麦克风按钮）说话，松开即停止发送。'
-                : '按住说话需先开启麦克风（左栏底部麦克风按钮）。'}
-              {!audioReady && ' 当前浏览器不支持语音编码（需 WebCodecs）。'}
-            </div>
-          )}
-        </div>
-      </SideSheet>
+          }
+          avatarFileRef={avatarFileRef}
+          avatarBusy={avatarBusy}
+          nicknameDraft={nicknameDraft}
+          onNicknameDraftChange={setNicknameDraft}
+          onSaveNickname={saveNickname}
+          awayMsgDraft={awayMsgDraft}
+          awayMessage={awayMessage}
+          onAwayMsgDraftChange={setAwayMsgDraft}
+          onSaveAwayMessage={saveAwayMessage}
+          onAvatarFile={onAvatarFile}
+          onPickAvatar={pickAvatar}
+          onRemoveAvatar={confirmRemoveAvatar}
+          notifyOn={notifyOn}
+          notifySupported={notifySupported}
+          notifyPermissionState={notifyPermissionState}
+          onToggleNotify={onToggleNotify}
+          liveNotifyOn={liveNotifyOn}
+          onToggleLiveNotify={onToggleLiveNotify}
+          pokeText={pokeText}
+          onPokeText={onPokeText}
+          micMode={micMode}
+          micOn={micOn}
+          micGain={micGain}
+          audioReady={audioReady}
+          onMicMode={onMicMode}
+          onClose={() => setSettingsOpen(false)}
+        />
+      )}
 
       {/* ================= 右栏 ================= */}
       <main className="sh-chat">
