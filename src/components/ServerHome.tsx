@@ -175,6 +175,13 @@ interface Props {
   /** 扬声器总音量（0–2），默认 1。 */
   outputGain?: number;
   onOutputGain?: (v: number) => void;
+  /** 本机麦克风设备 ID（仅客户端）；空串表示系统默认。 */
+  micDeviceId?: string;
+  onMicDeviceChange?: (id: string) => void;
+  /** 本机扬声器设备 ID 与当前环境是否支持切换。 */
+  outputDeviceId?: string;
+  outputDeviceSupported?: boolean;
+  onOutputDeviceChange?: (id: string) => void;
   /** 自己是否暂离。 */
   away?: boolean;
   awayMessage?: string;
@@ -470,6 +477,11 @@ export default function ServerHome(props: Props) {
     onMicGain,
     outputGain = 1,
     onOutputGain,
+    micDeviceId = '',
+    onMicDeviceChange,
+    outputDeviceId = '',
+    outputDeviceSupported = false,
+    onOutputDeviceChange,
     away = false,
     awayMessage = '',
     onToggleAway,
@@ -2018,6 +2030,11 @@ export default function ServerHome(props: Props) {
           micGain={micGain}
           audioReady={audioReady}
           onMicMode={onMicMode}
+          micDeviceId={micDeviceId}
+          onMicDeviceChange={onMicDeviceChange}
+          outputDeviceId={outputDeviceId}
+          outputDeviceSupported={outputDeviceSupported}
+          onOutputDeviceChange={onOutputDeviceChange}
           onClose={() => setSettingsOpen(false)}
         />
       )}

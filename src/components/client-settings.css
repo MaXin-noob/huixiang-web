@@ -1,0 +1,133 @@
+/* 设置 → 客户端（仅桌面客户端显示） */
+.us-client-state {
+  margin: 0 0 12px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #f5f8fa;
+  color: #7a808c;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.us-client-error {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  background: #fff1f0;
+  color: #c0392b;
+}
+
+.us-client-error-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.us-client-switch-row {
+  align-items: flex-start;
+}
+
+.us-client-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.us-client-field-label {
+  color: #3a4555;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.us-client-radio-group {
+  flex-wrap: wrap;
+}
+
+.us-client-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.us-client-select,
+.us-client-field .semi-select {
+  width: 100%;
+  border-radius: 8px;
+}
+
+.us-client-shortcuts {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.us-client-shortcut-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 10px 12px;
+  border: 1px solid #edf1f5;
+  border-radius: 10px;
+  background: #fbfcfd;
+}
+
+.us-client-shortcut-text {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.us-client-shortcut-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 230px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.us-client-shortcut-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.us-client-shortcut-input .semi-input {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.us-client-shortcut-control > .semi-button {
+  flex: 0 0 auto;
+  min-width: auto;
+  padding: 0 8px;
+  color: #7a808c;
+  font-size: 12px;
+}
+
+.us-client-hint {
+  margin-top: 2px;
+}
+
+@media (max-width: 760px) {
+  .us-client-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .us-client-shortcut-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .us-client-shortcut-control {
+    flex-basis: auto;
+  }
+}

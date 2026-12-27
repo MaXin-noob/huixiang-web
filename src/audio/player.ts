@@ -3,6 +3,7 @@
 
 import { DEFAULT_GAIN, clampGain } from './gain';
 import { createAudioContext } from './context';
+import type { SinkableAudioContext } from './devices';
 
 // WebCodecs 在 lib.dom 里已有类型声明，但运行时不一定存在（旧版 Safari、非安全上下文等），
 // 所以按「可能缺失的构造器」取用，由 webCodecsAvailable() 和 play() 里的守卫兜住。
@@ -56,6 +57,18 @@ export class VoicePlayer {
   /** 浏览器要求用户操作后才能出声。 */
   resume() {
     if (this.ctx.state === 'suspended') void this.ctx.resume();
+  }
+
+  /**
+   * 切换扬声器输出设备：空串恢复系统默认。
+   * 环境缺少 AudioContext.setSinkId 时 throw，由调用方禁用入口并提示。
+   */
+  async setOutputDevice(deviceId: string): Promise<void> {
+    const ctx = this.ctx as SinkableAudioContext;
+    if (typeof ctx.setSinkId !== 'function') {
+      throw new Error('当前环境不支持切换扬声器设备');
+    }
+    await ctx.setSinkId(deviceId.trim());
   }
 
   setMuted(muted: boolean) {

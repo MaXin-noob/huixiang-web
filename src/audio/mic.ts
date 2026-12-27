@@ -40,8 +40,15 @@ export class MicSender {
   /** 最后一次「够响」的时刻；负数表示还没说过话。 */
   private lastLoud = -1e9;
 
-  /** 每 20ms 一帧 Opus 交给 [onFrame]；空数组表示这一帧没有声音可发。 */
-  async start(onFrame: (opus: Uint8Array) => void, onLevel?: (level: number) => void): Promise<void> {
+  /**
+   * 每 20ms 一帧 Opus 交给 [onFrame]；空数组表示这一帧没有声音可发。
+   * deviceId 为空表示系统默认；给定具体设备时用 exact 约束，设备失效会报错交由调用方回退。
+   */
+  async start(
+    onFrame: (opus: Uint8Array) => void,
+    onLevel?: (level: number) => void,
+    deviceId = '',
+  ): Promise<void> {
     this.stop();
 
     // 调用方一般先问过 micCodecAvailable()，这里再兜一次：缺 API 时给个明确说法，
@@ -58,6 +65,7 @@ export class MicSender {
         echoCancellation: true,
         noiseSuppression: true,
         autoGainControl: true,
+        ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
       },
     });
 

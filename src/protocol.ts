@@ -454,6 +454,8 @@ const KEY = {
   micGain: 'huixiang.micGain',
   outputGain: 'huixiang.outputGain',
   micMode: 'huixiang.micMode',
+  micDeviceId: 'huixiang.micDeviceId',
+  outputDeviceId: 'huixiang.outputDeviceId',
   pokeText: 'huixiang.pokeText',
   volumes: 'huixiang.volumes',
   notify: 'huixiang.notify',
@@ -462,6 +464,13 @@ const KEY = {
   agreed: 'huixiang.agreed',
   mutePref: 'huixiang.mutePref',
 };
+
+/** 设备 ID 只接受非空的具体设备；default/communications 与空串都视为系统默认。 */
+function cleanDeviceId(raw: string | null): string {
+  const id = (raw ?? '').trim();
+  if (!id || id === 'default' || id === 'communications') return '';
+  return id;
+}
 
 export const store = {
   identity(): string | null {
@@ -557,6 +566,24 @@ export const store = {
   },
   setOutputGain(v: number) {
     localStorage.setItem(KEY.outputGain, String(clampGain(v)));
+  },
+  /** 麦克风设备 ID，只存本机；空串表示系统默认。 */
+  micDeviceId(): string {
+    return cleanDeviceId(localStorage.getItem(KEY.micDeviceId));
+  },
+  setMicDeviceId(v: string) {
+    const id = cleanDeviceId(v);
+    if (id) localStorage.setItem(KEY.micDeviceId, id);
+    else localStorage.removeItem(KEY.micDeviceId);
+  },
+  /** 扬声器设备 ID，只存本机；空串表示系统默认。 */
+  outputDeviceId(): string {
+    return cleanDeviceId(localStorage.getItem(KEY.outputDeviceId));
+  },
+  setOutputDeviceId(v: string) {
+    const id = cleanDeviceId(v);
+    if (id) localStorage.setItem(KEY.outputDeviceId, id);
+    else localStorage.removeItem(KEY.outputDeviceId);
   },
   /** 说话方式：自动（检测到人声才发）/ 常开 / 按住说话。跟着这台机器走。 */
   micMode(): MicMode {
