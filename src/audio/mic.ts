@@ -4,7 +4,7 @@
 import workletUrl from './capture-worklet.js?url';
 import { DEFAULT_GAIN, clampGain } from './gain';
 import { createAudioContext } from './context';
-import type { MicMode } from '../protocol';
+import { DEFAULT_MIC_PROCESSING, type MicMode, type MicProcessingOptions } from '../protocol';
 
 /** 自动模式的门限：一帧的 RMS 超过它就算在说话。 */
 export const VAD_THRESHOLD = 0.015;
@@ -43,11 +43,13 @@ export class MicSender {
   /**
    * 每 20ms 一帧 Opus 交给 [onFrame]；空数组表示这一帧没有声音可发。
    * deviceId 为空表示系统默认；给定具体设备时用 exact 约束，设备失效会报错交由调用方回退。
+   * processing 控制浏览器原生回声消除 / 噪声抑制 / 自动增益。
    */
   async start(
     onFrame: (opus: Uint8Array) => void,
     onLevel?: (level: number) => void,
     deviceId = '',
+    processing: MicProcessingOptions = DEFAULT_MIC_PROCESSING,
   ): Promise<void> {
     this.stop();
 
@@ -62,9 +64,9 @@ export class MicSender {
     this.stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         channelCount: 1,
-        echoCancellation: true,
-        noiseSuppression: true,
-        autoGainControl: true,
+        echoCancellation: processing.echoCancellation,
+        noiseSuppression: processing.noiseSuppression,
+        autoGainControl: processing.autoGainControl,
         ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
       },
     });

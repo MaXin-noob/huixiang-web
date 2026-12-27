@@ -36,6 +36,7 @@ import {
   type Friend,
   type Member,
   type MicMode,
+  type MicProcessingOptions,
   type PersonDetails,
   type ServerEvent,
   type State,
@@ -170,6 +171,34 @@ export default function App() {
   const setMicMode = useCallback((m: MicMode) => {
     setMicModeState(m);
     store.setMicMode(m);
+  }, []);
+  // 输入处理开关（回声消除 / 噪声抑制 / 自动增益）：默认全开，存本地。
+  const [micProcessing, setMicProcessingState] = useState<MicProcessingOptions>(() =>
+    store.micProcessing(),
+  );
+  const micProcessingRef = useRef(micProcessing);
+  micProcessingRef.current = micProcessing;
+  const setMicProcessing = useCallback((next: MicProcessingOptions) => {
+    micProcessingRef.current = next;
+    setMicProcessingState(next);
+    store.setMicProcessing(next);
+  }, []);
+  // 进服/重连开麦行为：两个开关都默认开启（保持原有自动恢复行为）。
+  const [autoMicEnabled, setAutoMicEnabledState] = useState(() => store.autoMicEnabled());
+  const autoMicEnabledRef = useRef(autoMicEnabled);
+  autoMicEnabledRef.current = autoMicEnabled;
+  const setAutoMicEnabled = useCallback((enabled: boolean) => {
+    autoMicEnabledRef.current = enabled;
+    setAutoMicEnabledState(enabled);
+    store.setAutoMicEnabled(enabled);
+  }, []);
+  const [restoreMicState, setRestoreMicStateState] = useState(() => store.restoreMicState());
+  const restoreMicStateRef = useRef(restoreMicState);
+  restoreMicStateRef.current = restoreMicState;
+  const setRestoreMicState = useCallback((enabled: boolean) => {
+    restoreMicStateRef.current = enabled;
+    setRestoreMicStateState(enabled);
+    store.setRestoreMicState(enabled);
   }, []);
 
   // 戳一戳自定义文案：随 clientpoke 发给对方。空串则用网关默认的「戳了你一下」。存本地。
@@ -367,7 +396,11 @@ export default function App() {
    * 没有权限或浏览器不支持时静默失败、保持闭麦，不弹 Toast 打扰。
    */
   const startMic = useCallback(
-    async (silent = false, deviceIdOverride?: string): Promise<boolean> => {
+    async (
+      silent = false,
+      deviceIdOverride?: string,
+      processingOverride?: MicProcessingOptions,
+    ): Promise<boolean> => {
       if (micRef.current) return true;
       // 自动恢复开麦时，只有麦克风权限已经授权才真正去开，避免页面一加载就弹权限框
       if (silent && deviceIdOverride === undefined) {
@@ -385,19 +418,20 @@ export default function App() {
       const s = stateRef.current;
       const codec = s ? (findChannel(s.tree, s.ownChannel)?.codec ?? 4) : 4;
       const deviceId = deviceIdOverride ?? (clientDetected ? micDeviceIdRef.current : '');
+      const processing = processingOverride ?? micProcessingRef.current;
       let mic = new MicSender();
       try {
         const g = gatewayRef.current;
         const onFrame = (opus: Uint8Array) => g?.voice(codec, opus);
         const onLevel = (level: number) => setMicLevel(level);
         try {
-          await mic.start(onFrame, onLevel, deviceId);
+          await mic.start(onFrame, onLevel, deviceId, processing);
         } catch (startError) {
           // 只有「使用已保存设备」时失败才回退系统默认；显式切设备由调用方决定是否恢复旧设备。
           if (!deviceId || deviceIdOverride !== undefined) throw startError;
           mic.stop();
           mic = new MicSender();
-          await mic.start(onFrame, onLevel, '');
+          await mic.start(onFrame, onLevel, '', processing);
           micDeviceIdRef.current = '';
           setMicDeviceId('');
           store.setMicDeviceId('');
@@ -571,9 +605,16 @@ export default function App() {
               // 扬声器静音先在本地播放器上落实，再把输入/输出静音都报给服务器（官方客户端据此显示图标）
               playerRef.current?.setMuted(st.outputMuted);
               gatewayRef.current?.setMuted(st.inputMuted, st.outputMuted);
-              // 上次是开麦的话，自动恢复；失败就静默保持闭麦
-              const pref = store.mutePref();
-              if (pref && !pref.inputMuted && !micRef.current) void startMic(true);
+              // 仅当「允许自动开麦」与「进服时恢复上次开麦状态」都开启，才按上次状态静默恢复；
+              // 手动点麦克风走 toggleInput → startMic(false)，不受这两个开关影响。
+              if (
+                autoMicEnabledRef.current &&
+                restoreMicStateRef.current &&
+                !micRef.current
+              ) {
+                const pref = store.mutePref();
+                if (pref && !pref.inputMuted) void startMic(true);
+              }
             }
           } else {
             // 已经不在语音连接里了，服务器那半段延迟作废；网关那半段还活着
@@ -1358,6 +1399,46 @@ export default function App() {
     [clientDetected, startMic],
   );
 
+  /**
+   * 切换回声消除 / 噪声抑制 / 自动增益：立即保存；正在开麦时安全重启采集以应用新设置。
+   * 新设置启动失败先回退旧设置，再失败才闭麦并提示，避免静默失声。
+   */
+  const changeMicProcessing = useCallback(
+    (key: keyof MicProcessingOptions, enabled: boolean) => {
+      const prev = micProcessingRef.current;
+      if (prev[key] === enabled) return;
+      const next = { ...prev, [key]: enabled };
+      setMicProcessing(next);
+      if (!micRef.current) return;
+      const deviceId = clientDetected ? micDeviceIdRef.current : '';
+      micRef.current.stop();
+      micRef.current = null;
+      void (async () => {
+        const ok = await startMic(true, deviceId, next);
+        if (ok) return;
+        const restored = await startMic(true, deviceId, prev);
+        if (restored) {
+          setMicProcessing(prev);
+          showError('切换输入处理失败，已恢复原设置');
+          return;
+        }
+        setMicOn(false);
+        setMicLevel(0);
+        setPttHeld(false);
+        const s = stateRef.current;
+        gatewayRef.current?.setMuted(true, s?.outputMuted ?? false);
+        if (s) {
+          const st = { ...s, inputMuted: true };
+          stateRef.current = st;
+          setState(st);
+          store.setMutePref(true, st.outputMuted);
+        }
+        showError('切换输入处理失败，已关闭麦克风');
+      })();
+    },
+    [clientDetected, setMicProcessing, startMic],
+  );
+
   /** 切换扬声器设备：保存偏好并立即应用到播放器；失败保持原设备并提示。 */
   const changeOutputDevice = useCallback(
     async (rawId: string) => {
@@ -1615,6 +1696,11 @@ export default function App() {
         talkingIds={voiceTalking}
         ownTalking={ownTalking}
         micMode={micMode}
+        micProcessing={micProcessing}
+        autoMicEnabled={autoMicEnabled}
+        restoreMicState={restoreMicState}
+        onAutoMicEnabledChange={setAutoMicEnabled}
+        onRestoreMicStateChange={setRestoreMicState}
         pttHeld={pttHeld}
         audioReady={audioReady}
         stream={streamState}
@@ -1630,6 +1716,7 @@ export default function App() {
         onToggleAway={toggleAway}
         onSetAwayMessage={setAwayMessage}
         onMicMode={setMicMode}
+        onMicProcessingChange={changeMicProcessing}
         onPttHold={setPttHeld}
         onJoinChannel={joinChannel}
         onSay={say}
@@ -1701,7 +1788,13 @@ export default function App() {
     voiceTalking,
     ownTalking,
     micMode,
+    micProcessing,
     setMicMode,
+    changeMicProcessing,
+    autoMicEnabled,
+    restoreMicState,
+    setAutoMicEnabled,
+    setRestoreMicState,
     pttHeld,
     audioReady,
     streamState,

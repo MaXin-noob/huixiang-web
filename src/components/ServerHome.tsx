@@ -77,6 +77,7 @@ import {
   type Friend,
   type Member,
   type MicMode,
+  type MicProcessingOptions,
   type PersonDetails,
   type ServerEvent,
   type State,
@@ -164,6 +165,15 @@ interface Props {
   /** 说话方式：自动（检测到人声才发）/ 常开 / 按住说话，默认自动。 */
   micMode?: MicMode;
   onMicMode?: (mode: MicMode) => void;
+  /** 麦克风输入处理开关（回声消除 / 噪声抑制 / 自动增益）。 */
+  micProcessing?: MicProcessingOptions;
+  onMicProcessingChange?: (key: keyof MicProcessingOptions, enabled: boolean) => void;
+  /** 是否允许自动开麦（进服/重连静默恢复的总开关）。 */
+  autoMicEnabled?: boolean;
+  onAutoMicEnabledChange?: (enabled: boolean) => void;
+  /** 进服/重连时是否恢复上次开麦状态。 */
+  restoreMicState?: boolean;
+  onRestoreMicStateChange?: (enabled: boolean) => void;
   /** 按住说话时是否正按着（仅 ptt 模式有意义）。 */
   pttHeld?: boolean;
   onPttHold?: (held: boolean) => void;
@@ -457,6 +467,7 @@ export default function ServerHome(props: Props) {
     pingTotal,
     pingHistory,
     micOn,
+    micLevel,
     ownTalking,
     talkingIds,
     onJoinChannel,
@@ -470,6 +481,12 @@ export default function ServerHome(props: Props) {
     onRequestEvents,
     micMode = 'auto',
     onMicMode,
+    micProcessing,
+    onMicProcessingChange,
+    autoMicEnabled = true,
+    onAutoMicEnabledChange,
+    restoreMicState = true,
+    onRestoreMicStateChange,
     pttHeld = false,
     onPttHold,
     audioReady = false,
@@ -2027,6 +2044,13 @@ export default function ServerHome(props: Props) {
           onPokeText={onPokeText}
           micMode={micMode}
           micOn={micOn}
+          micLevel={micLevel}
+          micProcessing={micProcessing}
+          onMicProcessingChange={onMicProcessingChange}
+          autoMicEnabled={autoMicEnabled}
+          onAutoMicEnabledChange={onAutoMicEnabledChange}
+          restoreMicState={restoreMicState}
+          onRestoreMicStateChange={onRestoreMicStateChange}
           micGain={micGain}
           audioReady={audioReady}
           onMicMode={onMicMode}

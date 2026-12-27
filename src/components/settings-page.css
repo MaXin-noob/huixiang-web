@@ -402,3 +402,81 @@
   font-size: 12px;
   line-height: 1.5;
 }
+
+/* 语音 → 麦克风测试 */
+.us-mic-test-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.us-mic-test-head .semi-button {
+  min-width: 96px;
+}
+
+.us-mic-level-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.us-mic-level-track {
+  flex: 1;
+  height: 10px;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #edf0f4;
+  box-shadow: inset 0 0 0 1px rgba(20, 24, 31, 0.05);
+}
+
+.us-mic-level-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #00b42a, #5fd778);
+  transition: width 70ms linear;
+}
+
+.us-mic-level-pct {
+  flex: 0 0 auto;
+  width: 42px;
+  text-align: right;
+  color: #5a6472;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.us-mic-monitor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid #eef1f5;
+  border-radius: 10px;
+  background: #fafbfc;
+}
+
+.us-mic-monitor-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.us-mic-monitor-volume {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.us-mic-monitor-slider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.us-mic-monitor-slider .semi-slider {
+  flex: 1;
+  min-width: 0;
+}
