@@ -1309,7 +1309,7 @@ export default function ServerHome(props: Props) {
                   trigger="hover"
                   position="bottomLeft"
                   showArrow={false}
-                  style={{ padding: '12px 16px', borderRadius: 12 }}
+                  style={{ padding: '12px 12px', borderRadius: 12 }}
                   content={
                     <div className="sh-lat-panel">
                       <div className="sh-lat-head">
