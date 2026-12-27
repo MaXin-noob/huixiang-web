@@ -50,11 +50,13 @@ import { fetchLiveKitToken, reportLivePublishing } from './weblive';
 import { buildLiveUrl, buildShareUrl, decodeShare, encodeShare } from './shareLink';
 import { notifyPermission, notifySupported, requestNotifyPermission, showMessageNotice } from './notify';
 import { getHuiXiangClient } from './clientEnv';
+import { CLIENT_COMMAND_EVENT, type ClientCommandDetail } from './clientSettings';
 import { playJoinCue, playLeaveCue } from './audio/cues';
 import { diffPresence, type PresenceBaseline } from './presence';
 import { avatarSources } from './ui';
 import { VoicePlayer, webCodecsAvailable } from './audio/player';
 import { MicSender, micCodecAvailable } from './audio/mic';
+import { audioOutputSelectionSupported } from './audio/devices';
 import ConnectPage from './components/ConnectPage';
 import ServerHome from './components/ServerHome';
 import PresenceToasts, { type PresenceNotice } from './components/PresenceToasts';
@@ -144,6 +146,19 @@ export default function App() {
   const [outputGain, setOutputGain] = useState(() => store.outputGain());
   const outputGainRef = useRef(outputGain);
   outputGainRef.current = outputGain;
+  // 音频设备选择只对桌面客户端生效；浏览器端一律按系统默认，不读写设备偏好。
+  const [micDeviceId, setMicDeviceId] = useState(() => (clientDetected ? store.micDeviceId() : ''));
+  const [outputDeviceId, setOutputDeviceId] = useState(() =>
+    clientDetected ? store.outputDeviceId() : '',
+  );
+  const micDeviceIdRef = useRef(micDeviceId);
+  const outputDeviceIdRef = useRef(outputDeviceId);
+  const outputDeviceSupported = useMemo(
+    () => clientDetected && audioOutputSelectionSupported(),
+    [clientDetected],
+  );
+  micDeviceIdRef.current = micDeviceId;
+  outputDeviceIdRef.current = outputDeviceId;
   // 记住最近一次非零音量：拖到 0 后也可以通过扬声器按钮恢复。
   const lastAudibleOutputGain = useRef(outputGain || 1);
   const [volumes, setVolumes] = useState<Record<string, number>>(() => store.volumes());
@@ -312,17 +327,28 @@ export default function App() {
   const ensurePlayer = useCallback(() => {
     if (!playerRef.current) {
       // 亮不亮看解码后的实际音量：开着麦一直发静音帧的人不算在说话
-      playerRef.current = new VoicePlayer((clientId, level) => {
+      const player = new VoicePlayer((clientId, level) => {
         if (level > TALK_LEVEL) talking.heard(clientId);
       });
+      playerRef.current = player;
       // 建好播放器就按当前扬声器音量与静音态落地：音量为 0 视为静音，否则保持出声。
-      playerRef.current.setOutputVolume(outputGainRef.current);
-      playerRef.current.setMuted(outputGainRef.current === 0);
+      player.setOutputVolume(outputGainRef.current);
+      player.setMuted(outputGainRef.current === 0);
+      // 创建播放器时应用已保存的输出设备；失效时回退系统默认并提示。
+      const preferredOutput = outputDeviceIdRef.current;
+      if (outputDeviceSupported && preferredOutput) {
+        void player.setOutputDevice(preferredOutput).catch(() => {
+          outputDeviceIdRef.current = '';
+          setOutputDeviceId('');
+          store.setOutputDeviceId('');
+          Toast.warning('已保存的扬声器不可用，已恢复系统默认');
+        });
+      }
       setAudioReady(webCodecsAvailable());
     }
     playerRef.current.resume();
     return playerRef.current;
-  }, [talking]);
+  }, [talking, outputDeviceSupported]);
 
   // 浏览器的自动播放策略会把手势之前创建的 AudioContext 挂起。用户在页面上的第一次
   // 点击/按键都算手势，统一拿它把播放器唤醒一次，避免「进服后听不到、要先动音量」。
@@ -341,10 +367,10 @@ export default function App() {
    * 没有权限或浏览器不支持时静默失败、保持闭麦，不弹 Toast 打扰。
    */
   const startMic = useCallback(
-    async (silent = false): Promise<boolean> => {
+    async (silent = false, deviceIdOverride?: string): Promise<boolean> => {
       if (micRef.current) return true;
       // 自动恢复开麦时，只有麦克风权限已经授权才真正去开，避免页面一加载就弹权限框
-      if (silent) {
+      if (silent && deviceIdOverride === undefined) {
         try {
           const status = await navigator.permissions.query({ name: 'microphone' as unknown as PermissionName });
           if (status.state !== 'granted') return false;
@@ -358,24 +384,38 @@ export default function App() {
       }
       const s = stateRef.current;
       const codec = s ? (findChannel(s.tree, s.ownChannel)?.codec ?? 4) : 4;
-      const mic = new MicSender();
+      const deviceId = deviceIdOverride ?? (clientDetected ? micDeviceIdRef.current : '');
+      let mic = new MicSender();
       try {
         const g = gatewayRef.current;
-        await mic.start(
-          (opus) => g?.voice(codec, opus),
-          (level) => setMicLevel(level),
-        );
+        const onFrame = (opus: Uint8Array) => g?.voice(codec, opus);
+        const onLevel = (level: number) => setMicLevel(level);
+        try {
+          await mic.start(onFrame, onLevel, deviceId);
+        } catch (startError) {
+          // 只有「使用已保存设备」时失败才回退系统默认；显式切设备由调用方决定是否恢复旧设备。
+          if (!deviceId || deviceIdOverride !== undefined) throw startError;
+          mic.stop();
+          mic = new MicSender();
+          await mic.start(onFrame, onLevel, '');
+          micDeviceIdRef.current = '';
+          setMicDeviceId('');
+          store.setMicDeviceId('');
+          Toast.warning('已保存的麦克风不可用，已恢复系统默认');
+        }
         micRef.current = mic;
         setMicOn(true);
-        // 解除服务器端的输入静音，官方客户端里会恢复麦克风图标
-        const s0 = stateRef.current;
-        gatewayRef.current?.setMuted(false, s0?.outputMuted ?? false);
-        if (s0) {
-          const st = { ...s0, inputMuted: false };
-          stateRef.current = st;
-          setState(st);
-          // 记下「现在是开麦」，下次短暂退出再进来照此恢复
-          store.setMutePref(false, st.outputMuted);
+        // 开麦时解除服务器端输入静音；仅切换设备（deviceIdOverride 传入）只换采集，不改 mute 状态。
+        if (deviceIdOverride === undefined) {
+          const s0 = stateRef.current;
+          gatewayRef.current?.setMuted(false, s0?.outputMuted ?? false);
+          if (s0) {
+            const st = { ...s0, inputMuted: false };
+            stateRef.current = st;
+            setState(st);
+            // 记下「现在是开麦」，下次短暂退出再进来照此恢复
+            store.setMutePref(false, st.outputMuted);
+          }
         }
         // 记住的音量在开麦时补上，不然要再拖一次滑块才生效
         mic.setVolume(micGain);
@@ -389,7 +429,7 @@ export default function App() {
         return false;
       }
     },
-    [micGain, micMode, pttMode],
+    [micGain, micMode, pttMode, clientDetected],
   );
 
   /**
@@ -1269,6 +1309,88 @@ export default function App() {
     }
   }, []);
 
+  /**
+   * 切换麦克风设备：未开麦只保存偏好；开麦中停旧启新，保留开麦状态与语音设置。
+   * 新设备打不开就恢复原设备，再失败则闭麦并提示，避免静默失声。
+   */
+  const changeMicDevice = useCallback(
+    async (rawId: string) => {
+      if (!clientDetected) return;
+      const next = rawId.trim();
+      const prev = micDeviceIdRef.current;
+      if (next === prev) return;
+      if (!micRef.current) {
+        micDeviceIdRef.current = next;
+        setMicDeviceId(next);
+        store.setMicDeviceId(next);
+        return;
+      }
+      micRef.current.stop();
+      micRef.current = null;
+      const ok = await startMic(true, next);
+      if (ok) {
+        micDeviceIdRef.current = next;
+        setMicDeviceId(next);
+        store.setMicDeviceId(next);
+        return;
+      }
+      const restored = await startMic(true, prev);
+      if (restored) {
+        showError('麦克风切换失败，已恢复原设备');
+      } else {
+        const activeMic = micRef.current as MicSender | null;
+        activeMic?.stop();
+        micRef.current = null;
+        setMicOn(false);
+        setMicLevel(0);
+        setPttHeld(false);
+        const s = stateRef.current;
+        gatewayRef.current?.setMuted(true, s?.outputMuted ?? false);
+        if (s) {
+          const st = { ...s, inputMuted: true };
+          stateRef.current = st;
+          setState(st);
+          store.setMutePref(true, st.outputMuted);
+        }
+        showError('麦克风切换失败，已关闭麦克风');
+      }
+    },
+    [clientDetected, startMic],
+  );
+
+  /** 切换扬声器设备：保存偏好并立即应用到播放器；失败保持原设备并提示。 */
+  const changeOutputDevice = useCallback(
+    async (rawId: string) => {
+      if (!clientDetected) return;
+      const next = rawId.trim();
+      if (next === outputDeviceIdRef.current) return;
+      if (!outputDeviceSupported) {
+        // 环境不支持切换时仍允许把失效的旧设备记录清回系统默认。
+        if (next === '') {
+          outputDeviceIdRef.current = '';
+          setOutputDeviceId('');
+          store.setOutputDeviceId('');
+          return;
+        }
+        Toast.warning('当前环境不支持切换扬声器设备');
+        return;
+      }
+      const player = playerRef.current;
+      if (player) {
+        try {
+          await player.setOutputDevice(next);
+        } catch (e) {
+          showError(`切换扬声器失败：${e instanceof Error ? e.message : String(e)}`);
+          return;
+        }
+      }
+      outputDeviceIdRef.current = next;
+      setOutputDeviceId(next);
+      store.setOutputDeviceId(next);
+    },
+    [clientDetected, outputDeviceSupported],
+  );
+
   /** 个人音量：按 uid 记住，他换频道、重连回来还是这个音量。 */
   const changeMemberVolume = useCallback((member: Member, v: number) => {
     const g = clampGain(v);
@@ -1338,6 +1460,34 @@ export default function App() {
     }
     await startMic(false);
   }, [micOn, startMic]);
+
+  // 桌面客户端托盘/全局快捷键发来的命令，复用页面内同一套麦克风与按住说话逻辑。
+  useEffect(() => {
+    if (!clientDetected) return;
+    const onClientCommand = (event: Event) => {
+      const detail = (event as CustomEvent<ClientCommandDetail>).detail;
+      if (!detail || typeof detail !== 'object') return;
+      if (detail.action === 'toggle-mute') {
+        void toggleInput();
+        return;
+      }
+      if (detail.action === 'push-to-talk') {
+        if (detail.pressed === true) {
+          if (pttMode && micOn) {
+            setPttHeld(true);
+          } else if (!micOn) {
+            Toast.info({ content: '按住说话需要先开启麦克风', duration: 3 });
+          } else {
+            Toast.info({ content: '请先在设置 → 语音中切换到「按住说话」', duration: 3 });
+          }
+        } else {
+          setPttHeld(false);
+        }
+      }
+    };
+    window.addEventListener(CLIENT_COMMAND_EVENT, onClientCommand);
+    return () => window.removeEventListener(CLIENT_COMMAND_EVENT, onClientCommand);
+  }, [clientDetected, toggleInput, pttMode, micOn]);
 
   const connected = state?.phase === 'connected';
 
@@ -1458,6 +1608,9 @@ export default function App() {
         micLevel={micLevel}
         micGain={micGain}
         outputGain={outputGain}
+        micDeviceId={micDeviceId}
+        outputDeviceId={outputDeviceId}
+        outputDeviceSupported={outputDeviceSupported}
         volumes={volumes}
         talkingIds={voiceTalking}
         ownTalking={ownTalking}
@@ -1485,6 +1638,8 @@ export default function App() {
         onListFiles={listFiles}
         onMicGain={changeMicGain}
         onOutputGain={changeOutputGain}
+        onMicDeviceChange={changeMicDevice}
+        onOutputDeviceChange={changeOutputDevice}
         onMemberVolume={changeMemberVolume}
         onToggleInput={toggleInput}
         onToggleOutput={toggleOutput}
@@ -1537,6 +1692,11 @@ export default function App() {
     micLevel,
     micGain,
     outputGain,
+    micDeviceId,
+    outputDeviceId,
+    outputDeviceSupported,
+    changeMicDevice,
+    changeOutputDevice,
     volumes,
     voiceTalking,
     ownTalking,

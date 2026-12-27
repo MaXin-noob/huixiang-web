@@ -1,9 +1,10 @@
-import { useRef, useState, type ChangeEvent, type ReactNode, type RefObject } from 'react';
-import { Button, Input, Radio, RadioGroup, Switch } from '@douyinfe/semi-ui';
+import { useEffect, useRef, useState, type ChangeEvent, type ReactNode, type RefObject } from 'react';
+import { Button, Input, Radio, RadioGroup, Select, Switch } from '@douyinfe/semi-ui';
 import {
   IconBell,
   IconClose,
   IconComment,
+  IconDesktop,
   IconMicrophone,
   IconUser,
   IconVersionStroked,
@@ -11,15 +12,23 @@ import {
 import { version as webVersion } from '../../package.json';
 import { clientPlatformLabel, getHuiXiangClient } from '../clientEnv';
 import { POKE_TEXT_MAX, type AccountState, type MicMode, type State } from '../protocol';
+import {
+  describeAudioDeviceError,
+  enumerateAudioDevices,
+  requestAudioPermission,
+  type AudioDeviceOption,
+} from '../audio/devices';
+import ClientSettingsSection from './ClientSettingsSection';
 import './settings-page.css';
 
-type CategoryKey = 'profile' | 'notify' | 'interact' | 'voice' | 'version';
+type CategoryKey = 'profile' | 'notify' | 'interact' | 'voice' | 'client' | 'version';
 
 const CATEGORIES: Array<{ key: CategoryKey; label: string; icon: ReactNode; description: string }> = [
   { key: 'profile', label: '个人资料', icon: <IconUser size="small" />, description: '昵称、头像与离开消息' },
   { key: 'notify', label: '通知', icon: <IconBell size="small" />, description: '桌面通知与开播提示' },
   { key: 'interact', label: '互动', icon: <IconComment size="small" />, description: '戳一戳文案' },
   { key: 'voice', label: '语音', icon: <IconMicrophone size="small" />, description: '说话方式' },
+  { key: 'client', label: '客户端', icon: <IconDesktop size="small" />, description: '启动、窗口、浮窗与快捷键' },
   { key: 'version', label: '版本', icon: <IconVersionStroked size="small" />, description: 'Web 与客户端版本' },
 ];
 
@@ -57,6 +66,13 @@ export interface SettingsPageProps {
   micGain: number;
   audioReady: boolean;
   onMicMode?: (mode: MicMode) => void;
+  /** 本机麦克风设备 ID（空串 = 系统默认），仅客户端使用。 */
+  micDeviceId?: string;
+  onMicDeviceChange?: (id: string) => void;
+  /** 本机扬声器设备 ID 与当前环境是否支持切换，仅客户端使用。 */
+  outputDeviceId?: string;
+  outputDeviceSupported?: boolean;
+  onOutputDeviceChange?: (id: string) => void;
   onClose: () => void;
 }
 
@@ -92,6 +108,11 @@ export default function SettingsPage(props: SettingsPageProps) {
     micGain,
     audioReady,
     onMicMode,
+    micDeviceId = '',
+    onMicDeviceChange,
+    outputDeviceId = '',
+    outputDeviceSupported = false,
+    onOutputDeviceChange,
     onClose,
   } = props;
 
@@ -100,6 +121,101 @@ export default function SettingsPage(props: SettingsPageProps) {
   const scrollLockUntilRef = useRef(0);
   const client = getHuiXiangClient();
   const isClient = client !== null;
+  const visibleCategories = isClient
+    ? CATEGORIES
+    : CATEGORIES.filter((item) => item.key !== 'client');
+  const outputSwitchSupported = isClient && outputDeviceSupported;
+  const [micDevices, setMicDevices] = useState<AudioDeviceOption[]>([]);
+  const [outputDevices, setOutputDevices] = useState<AudioDeviceOption[]>([]);
+  const [devicesLoading, setDevicesLoading] = useState(false);
+  const [devicesError, setDevicesError] = useState('');
+  const [devicesNotice, setDevicesNotice] = useState('');
+  const [devicesReload, setDevicesReload] = useState(0);
+  const permissionAttemptedRef = useRef(false);
+  const devicePropsRef = useRef({
+    micDeviceId,
+    outputDeviceId,
+    onMicDeviceChange,
+    onOutputDeviceChange,
+  });
+  devicePropsRef.current = {
+    micDeviceId,
+    outputDeviceId,
+    onMicDeviceChange,
+    onOutputDeviceChange,
+  };
+
+  // 客户端：首次枚举发现设备没有名称时申请一次权限（拿到后立即关掉临时流），
+  // 之后跟随 devicechange 刷新；已保存设备消失时回退系统默认并给出提示。
+  useEffect(() => {
+    if (!isClient) return;
+    let cancelled = false;
+    const media = typeof navigator !== 'undefined' ? navigator.mediaDevices : undefined;
+
+    const load = async () => {
+      if (cancelled) return;
+      setDevicesLoading(true);
+      setDevicesError('');
+      setDevicesNotice('');
+      let permissionMessage = '';
+      try {
+        let lists = await enumerateAudioDevices();
+        if (lists.labelsMissing && !permissionAttemptedRef.current) {
+          permissionAttemptedRef.current = true;
+          try {
+            await requestAudioPermission();
+            lists = await enumerateAudioDevices();
+          } catch (e) {
+            permissionMessage = describeAudioDeviceError(e);
+          }
+        }
+        if (cancelled) return;
+        setMicDevices(lists.inputs);
+        setOutputDevices(lists.outputs);
+        const current = devicePropsRef.current;
+        const missingMic =
+          current.micDeviceId !== '' && !lists.inputs.some((d) => d.id === current.micDeviceId);
+        const missingOutput =
+          current.outputDeviceId !== '' &&
+          !lists.outputs.some((d) => d.id === current.outputDeviceId);
+        if (missingMic) current.onMicDeviceChange?.('');
+        if (missingOutput) current.onOutputDeviceChange?.('');
+        const notices: string[] = [];
+        if (missingMic) notices.push('已保存的麦克风不可用，已恢复系统默认');
+        if (missingOutput) notices.push('已保存的扬声器不可用，已恢复系统默认');
+        if (permissionMessage) notices.push(permissionMessage);
+        if (notices.length) setDevicesNotice(notices.join('；'));
+      } catch (e) {
+        if (!cancelled) setDevicesError(describeAudioDeviceError(e));
+      } finally {
+        if (!cancelled) setDevicesLoading(false);
+      }
+    };
+
+    void load();
+    const onDeviceChange = () => {
+      void load();
+    };
+    if (media && typeof media.addEventListener === 'function') {
+      media.addEventListener('devicechange', onDeviceChange);
+      return () => {
+        cancelled = true;
+        media.removeEventListener('devicechange', onDeviceChange);
+      };
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [isClient, devicesReload]);
+
+  const micOptions = [
+    { value: '', label: '系统默认' },
+    ...micDevices.map((d) => ({ value: d.id, label: d.label })),
+  ];
+  const outputOptions = [
+    { value: '', label: '系统默认' },
+    ...outputDevices.map((d) => ({ value: d.id, label: d.label })),
+  ];
 
   const prefersReducedMotion = () =>
     typeof window.matchMedia === 'function' &&
@@ -127,14 +243,14 @@ export default function SettingsPage(props: SettingsPageProps) {
     const content = contentRef.current;
     if (!content) return;
     const contentTop = content.getBoundingClientRect().top;
-    let current: CategoryKey = CATEGORIES[0].key;
-    for (const item of CATEGORIES) {
+    let current: CategoryKey = visibleCategories[0].key;
+    for (const item of visibleCategories) {
       const section = content.querySelector<HTMLElement>(`#us-cat-${item.key}`);
       if (section && section.getBoundingClientRect().top - contentTop <= 24) current = item.key;
     }
     // 内容不足以把最后一节滚到顶部时，滚到底也算进入最后一节。
     if (content.scrollTop + content.clientHeight >= content.scrollHeight - 4) {
-      current = CATEGORIES[CATEGORIES.length - 1].key;
+      current = visibleCategories[visibleCategories.length - 1].key;
     }
     setCategory(current);
   };
@@ -168,7 +284,7 @@ export default function SettingsPage(props: SettingsPageProps) {
 
       <div className="us-settings-body">
         <nav className="us-settings-nav" aria-label="设置分类">
-          {CATEGORIES.map((item) => {
+          {visibleCategories.map((item) => {
             const active = category === item.key;
             return (
               <button
@@ -368,7 +484,75 @@ export default function SettingsPage(props: SettingsPageProps) {
                 </div>
               )}
             </div>
+
+            {isClient && (
+              <div className="us-section">
+                <h4 className="us-section-title">音频设备</h4>
+                <p className="us-desc">
+                  按这台电脑保存；插拔设备会自动刷新列表。首次读取设备名称时可能需要授权麦克风，临时占用会立即释放。
+                </p>
+                {devicesLoading && <div className="us-device-note">正在读取音频设备…</div>}
+                {devicesNotice && (
+                  <div className="us-device-note" role="status">
+                    {devicesNotice}
+                  </div>
+                )}
+                {devicesError && (
+                  <div className="us-device-error" role="alert">
+                    <span>{devicesError}</span>
+                    <Button
+                      size="small"
+                      theme="borderless"
+                      onClick={() => setDevicesReload((n) => n + 1)}
+                    >
+                      重试
+                    </Button>
+                  </div>
+                )}
+                <div className="us-device-field">
+                  <label className="us-device-label" htmlFor="us-mic-device">
+                    麦克风
+                  </label>
+                  <Select
+                    id="us-mic-device"
+                    className="us-device-select"
+                    value={micDeviceId}
+                    optionList={micOptions}
+                    loading={devicesLoading}
+                    disabled={devicesLoading}
+                    placeholder="系统默认"
+                    aria-label="麦克风设备"
+                    emptyContent="没有检测到麦克风"
+                    onChange={(value) => onMicDeviceChange?.(String(value ?? ''))}
+                  />
+                </div>
+                <div className="us-device-field">
+                  <label className="us-device-label" htmlFor="us-output-device">
+                    扬声器
+                  </label>
+                  <Select
+                    id="us-output-device"
+                    className="us-device-select"
+                    value={outputSwitchSupported ? outputDeviceId : ''}
+                    optionList={outputOptions}
+                    loading={devicesLoading}
+                    disabled={devicesLoading || !outputSwitchSupported}
+                    placeholder="系统默认"
+                    aria-label="扬声器设备"
+                    emptyContent="没有检测到扬声器"
+                    onChange={(value) => onOutputDeviceChange?.(String(value ?? ''))}
+                  />
+                  {!outputSwitchSupported && (
+                    <p className="us-device-note">
+                      当前客户端环境不支持切换扬声器设备，将使用系统默认输出。
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
           </section>
+
+          {isClient && <ClientSettingsSection />}
 
           <section id="us-cat-version" className="us-cat-block" data-category="version">
             <div className="us-category-head">
