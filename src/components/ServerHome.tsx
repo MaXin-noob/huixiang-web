@@ -22,7 +22,6 @@ import {
   Select,
   SideSheet,
   Slider,
-  Space,
   Tag,
   TextArea,
   Toast,
@@ -49,16 +48,15 @@ import {
   IconExit,
   IconMoon,
   IconSetting,
-  IconGlobe,
-  IconServer,
   IconPulse,
   IconFile,
   IconShare,
   IconHistory,
 } from '@douyinfe/semi-icons';
 import StreamPanel from './StreamPanel';
+import LatencyChart from './LatencyChart';
 import { initialStreamState, LIVE_CLARITY_OPTIONS, type LiveClarity, type StreamState } from '../stream';
-import type { PingSample } from '../pingStats';
+import type { PingPoint, PingSample } from '../pingStats';
 import {
   eachMember,
   emptyCloud,
@@ -142,10 +140,10 @@ interface Props {
   onAvatarChange?: (file: File) => void | Promise<void>;
   /** 删除 myTeamSpeak 账号头像。 */
   onAvatarRemove?: () => void | Promise<void>;
-  /** 浏览器 ↔ 网关的 WebSocket 往返：过去 5 秒的均值 ± 标准差（ms），未知为 null。 */
-  pingGateway: PingSample | null;
-  /** 网关 ↔ TeamSpeak 的 UDP 往返：过去 5 秒的均值 ± 标准差（ms），未知为 null。 */
-  pingServer: PingSample | null;
+  /** 两段延迟串联后的总延迟：过去 5 秒的均值 ± 标准差（ms），未知为 null。 */
+  pingTotal: PingSample | null;
+  /** 最近 60 秒、约每秒一个的总延迟采样点，供悬停面板曲线图使用。 */
+  pingHistory: PingPoint[];
   micOn: boolean;
   micLevel: number;
   ownTalking: boolean;
@@ -449,8 +447,8 @@ export default function ServerHome(props: Props) {
     account,
     onAvatarChange,
     onAvatarRemove,
-    pingGateway,
-    pingServer,
+    pingTotal,
+    pingHistory,
     micOn,
     ownTalking,
     talkingIds,
@@ -1056,18 +1054,12 @@ export default function ServerHome(props: Props) {
       ? info.uptime + Math.max(0, Math.floor((Date.now() - info.receivedAt) / 1000))
       : null;
   const createdAt = info?.createdAt ? new Date(info.createdAt * 1000).toLocaleDateString('zh-CN') : null;
-  // 延迟拆两段：浏览器↔网关（WebSocket）、网关↔服务器（UDP ping）。悬停看明细。
-  // 每段都用「过去 5 秒的均值 ± 标准差」表示，对齐 TeamSpeak 官方 CONNECTION_PING / _DEVIATION。
+  // 两段延迟由 App 合成为总延迟（均值相加、标准差 hypot）。
+  // 这里只显示总延迟与实时曲线；每段明细不再展示。
   const fmtPing = (s: PingSample | null) =>
     s != null ? `${Math.round(s.mean)} ms ±${s.std.toFixed(1)}` : '—';
-  // 两段串联：均值直接相加；标准差按两段相互独立合成（σ = √(σ₁² + σ₂²)）。
-  const pingTotal =
-    pingGateway != null && pingServer != null
-      ? { mean: pingGateway.mean + pingServer.mean, std: Math.hypot(pingGateway.std, pingServer.std) }
-      : null;
-  const latencySample = pingTotal ?? pingServer ?? pingGateway;
-  const latency = latencySample != null ? `延迟 ${fmtPing(latencySample)}` : '延迟 —';
-  // 连接质量分档：给明细面板的状态徽标与彩色虚线分隔着色（对齐官方视觉）。
+  const latency = pingTotal != null ? `延迟 ${fmtPing(pingTotal)}` : '延迟 —';
+  // 连接质量分档：给面板的状态徽标着色（对齐官方视觉）。
   const pingTone = (s: PingSample | null) =>
     s == null ? 'none' : s.mean < 80 ? 'good' : s.mean < 150 ? 'ok' : 'bad';
   const toneText: Record<string, string> = { good: '良好', ok: '一般', bad: '较差', none: '—' };
@@ -1324,39 +1316,20 @@ export default function ServerHome(props: Props) {
                         <Typography.Text strong className="sh-lat-title">
                           连接状态
                         </Typography.Text>
-                        <Tag size="small" type="light" color={toneTag[pingTone(latencySample)]}>
-                          {toneText[pingTone(latencySample)]}
+                        <Tag size="small" type="light" color={toneTag[pingTone(pingTotal)]}>
+                          {toneText[pingTone(pingTotal)]}
                         </Tag>
                       </div>
-                      <Space vertical spacing={0} className="sh-lat-rows">
-                        <div className="sh-lat-row">
-                          <Typography.Text type="tertiary" size="small" className="sh-lat-key">
-                            <IconGlobe size="small" className="sh-lat-ico" />
-                            浏览器 ↔ 网关
-                          </Typography.Text>
-                          <Typography.Text strong className="sh-lat-val">
-                            {fmtPing(pingGateway)}
-                          </Typography.Text>
-                        </div>
-                        <div className="sh-lat-row">
-                          <Typography.Text type="tertiary" size="small" className="sh-lat-key">
-                            <IconServer size="small" className="sh-lat-ico" />
-                            网关 ↔ 服务器
-                          </Typography.Text>
-                          <Typography.Text strong className="sh-lat-val">
-                            {fmtPing(pingServer)}
-                          </Typography.Text>
-                        </div>
-                        <div className="sh-lat-row is-total">
-                          <Typography.Text type="tertiary" size="small" className="sh-lat-key">
-                            <IconPulse size="small" className="sh-lat-ico" />
-                            合计
-                          </Typography.Text>
-                          <Typography.Text strong className="sh-lat-val is-total">
-                            {fmtPing(pingTotal)}
-                          </Typography.Text>
-                        </div>
-                      </Space>
+                      <div className="sh-lat-total">
+                        <Typography.Text type="tertiary" size="small" className="sh-lat-key">
+                          <IconPulse size="small" className="sh-lat-ico" />
+                          总延迟
+                        </Typography.Text>
+                        <Typography.Text strong className="sh-lat-total-val">
+                          {fmtPing(pingTotal)}
+                        </Typography.Text>
+                      </div>
+                      <LatencyChart points={pingHistory} />
                     </div>
                   }
                 >

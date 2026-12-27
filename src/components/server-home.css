@@ -1795,7 +1795,7 @@
   background: rgba(239, 68, 68, 0.1);
 }
 
-/* ---------------- 延迟明细（悬停两段，Semi 组件，圆角白卡风格） ---------------- */
+/* ---------------- 连接状态（总延迟 + 最近 60 秒实时曲线） ---------------- */
 .sh-lat-panel {
   width: 264px;
 }
@@ -1814,11 +1814,7 @@
   color: var(--semi-color-text-0);
 }
 
-.sh-lat-rows {
-  width: 100%;
-}
-
-.sh-lat-row {
+.sh-lat-total {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1828,8 +1824,9 @@
   border-bottom: 1px solid var(--semi-color-border);
 }
 
-.sh-lat-row:last-child {
-  border-bottom: none;
+.sh-lat-total-val {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
 }
 
 .sh-lat-key {
@@ -1844,12 +1841,67 @@
   fill: currentColor;
 }
 
-.sh-lat-val {
+.sh-lat-chart-wrap {
+  margin-top: 6px;
+}
+
+.sh-lat-chart {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+
+.sh-lat-grid {
+  stroke: var(--semi-color-border);
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+  opacity: 0.75;
+}
+
+.sh-lat-axis {
+  stroke: var(--semi-color-border);
+  stroke-width: 1;
+}
+
+.sh-lat-tick,
+.sh-lat-unit {
+  fill: var(--semi-color-text-3);
+  font-size: 10px;
   font-variant-numeric: tabular-nums;
 }
 
-.sh-lat-row.is-total .sh-lat-val {
-  color: var(--semi-color-success);
+.sh-lat-line {
+  stroke: var(--semi-color-primary);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.sh-lat-dot {
+  fill: var(--semi-color-primary);
+  stroke: var(--semi-color-bg-2);
+  stroke-width: 1.5;
+}
+
+.sh-lat-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 96px;
+  margin: 8px 0;
+  border: 1px dashed var(--semi-color-border);
+  border-radius: 8px;
+  color: var(--semi-color-text-3);
+  font-size: 12px;
+}
+
+.sh-lat-meta {
+  margin-top: 2px;
+  text-align: right;
+  color: var(--semi-color-text-3);
+  font-size: 10px;
+  line-height: 1.4;
 }
 
 /* ===== 频道管理：行内「更多」、悬浮菜单、表单弹窗 ===== */
