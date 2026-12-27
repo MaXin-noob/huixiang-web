@@ -437,6 +437,19 @@ export interface ConnectOptions {
 /** 说话方式。auto = 本地做人声检测（VAD），安静时不发送。 */
 export type MicMode = 'auto' | 'open' | 'ptt';
 
+/** 麦克风输入处理开关，默认全部开启（与浏览器默认行为一致）。 */
+export interface MicProcessingOptions {
+  echoCancellation: boolean;
+  noiseSuppression: boolean;
+  autoGainControl: boolean;
+}
+
+export const DEFAULT_MIC_PROCESSING: MicProcessingOptions = {
+  echoCancellation: true,
+  noiseSuppression: true,
+  autoGainControl: true,
+};
+
 /** 戳一戳自定义文案的最大长度（字符）。 */
 export const POKE_TEXT_MAX = 60;
 /** 文案为空时网关补的默认戳一戳文案；前端展示时据此判断是不是默认。 */
@@ -454,6 +467,9 @@ const KEY = {
   micGain: 'huixiang.micGain',
   outputGain: 'huixiang.outputGain',
   micMode: 'huixiang.micMode',
+  micProcessing: 'huixiang.micProcessing',
+  autoMicEnabled: 'huixiang.autoMicEnabled',
+  restoreMicState: 'huixiang.restoreMicState',
   micDeviceId: 'huixiang.micDeviceId',
   outputDeviceId: 'huixiang.outputDeviceId',
   pokeText: 'huixiang.pokeText',
@@ -592,6 +608,47 @@ export const store = {
   },
   setMicMode(v: MicMode) {
     localStorage.setItem(KEY.micMode, v);
+  },
+  /** 麦克风输入处理：回声消除 / 噪声抑制 / 自动增益。缺失或损坏时回到全开。 */
+  micProcessing(): MicProcessingOptions {
+    try {
+      const raw = JSON.parse(localStorage.getItem(KEY.micProcessing) ?? 'null');
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        return { ...DEFAULT_MIC_PROCESSING };
+      }
+      const obj = raw as Record<string, unknown>;
+      return {
+        echoCancellation: obj.echoCancellation !== false,
+        noiseSuppression: obj.noiseSuppression !== false,
+        autoGainControl: obj.autoGainControl !== false,
+      };
+    } catch {
+      return { ...DEFAULT_MIC_PROCESSING };
+    }
+  },
+  setMicProcessing(v: MicProcessingOptions) {
+    localStorage.setItem(
+      KEY.micProcessing,
+      JSON.stringify({
+        echoCancellation: Boolean(v.echoCancellation),
+        noiseSuppression: Boolean(v.noiseSuppression),
+        autoGainControl: Boolean(v.autoGainControl),
+      }),
+    );
+  },
+  /** 是否允许自动开麦（进服/重连静默恢复的总开关）。默认开启，只有明确设为 '0' 才关闭。 */
+  autoMicEnabled(): boolean {
+    return localStorage.getItem(KEY.autoMicEnabled) !== '0';
+  },
+  setAutoMicEnabled(v: boolean) {
+    localStorage.setItem(KEY.autoMicEnabled, v ? '1' : '0');
+  },
+  /** 进服/重连时是否恢复上次开麦状态（14 天 mutePref 仍由 mutePref 自身管理）。默认开启。 */
+  restoreMicState(): boolean {
+    return localStorage.getItem(KEY.restoreMicState) !== '0';
+  },
+  setRestoreMicState(v: boolean) {
+    localStorage.setItem(KEY.restoreMicState, v ? '1' : '0');
   },
   /**
    * 戳一戳时随 `clientpoke` 发出的自定义文案。空串表示用默认的「戳了你一下」。

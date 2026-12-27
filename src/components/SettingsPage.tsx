@@ -11,7 +11,14 @@ import {
 } from '@douyinfe/semi-icons';
 import { version as webVersion } from '../../package.json';
 import { clientPlatformLabel, getHuiXiangClient } from '../clientEnv';
-import { POKE_TEXT_MAX, type AccountState, type MicMode, type State } from '../protocol';
+import {
+  DEFAULT_MIC_PROCESSING,
+  POKE_TEXT_MAX,
+  type AccountState,
+  type MicMode,
+  type MicProcessingOptions,
+  type State,
+} from '../protocol';
 import {
   describeAudioDeviceError,
   enumerateAudioDevices,
@@ -19,6 +26,7 @@ import {
   type AudioDeviceOption,
 } from '../audio/devices';
 import ClientSettingsSection from './ClientSettingsSection';
+import MicTestPanel from './MicTestPanel';
 import './settings-page.css';
 
 type CategoryKey = 'profile' | 'notify' | 'interact' | 'voice' | 'client' | 'version';
@@ -63,6 +71,17 @@ export interface SettingsPageProps {
   onPokeText?: (value: string) => void;
   micMode: MicMode;
   micOn: boolean;
+  /** 通话麦克风实时电平（0–1）；麦克风测试区域在开麦通话时复用。 */
+  micLevel?: number;
+  /** 输入处理开关（回声消除 / 噪声抑制 / 自动增益）。 */
+  micProcessing?: MicProcessingOptions;
+  onMicProcessingChange?: (key: keyof MicProcessingOptions, enabled: boolean) => void;
+  /** 是否允许自动开麦（进服/重连静默恢复的总开关）。 */
+  autoMicEnabled?: boolean;
+  onAutoMicEnabledChange?: (enabled: boolean) => void;
+  /** 进服/重连时是否恢复上次开麦状态。 */
+  restoreMicState?: boolean;
+  onRestoreMicStateChange?: (enabled: boolean) => void;
   micGain: number;
   audioReady: boolean;
   onMicMode?: (mode: MicMode) => void;
@@ -105,6 +124,13 @@ export default function SettingsPage(props: SettingsPageProps) {
     onPokeText,
     micMode,
     micOn,
+    micLevel = 0,
+    micProcessing = DEFAULT_MIC_PROCESSING,
+    onMicProcessingChange,
+    autoMicEnabled = true,
+    onAutoMicEnabledChange,
+    restoreMicState = true,
+    onRestoreMicStateChange,
     micGain,
     audioReady,
     onMicMode,
@@ -483,6 +509,103 @@ export default function SettingsPage(props: SettingsPageProps) {
                   {!audioReady && ' 当前浏览器不支持语音编码（需 WebCodecs）。'}
                 </div>
               )}
+            </div>
+
+            <MicTestPanel
+              micOn={micOn}
+              micLevel={micLevel}
+              micProcessing={micProcessing}
+              micDeviceId={micDeviceId}
+            />
+
+            <div className="us-section">
+              <h4 className="us-section-title">输入处理</h4>
+              <p className="us-desc">
+                控制麦克风的原生音频处理；开关立即保存。正在开麦时会自动重启采集以应用新设置，未开麦时在下次开麦生效。
+              </p>
+              {(
+                [
+                  {
+                    key: 'echoCancellation',
+                    label: '回声消除',
+                    desc: '减少扬声器声音被麦克风再次收进去，外放时建议开启。',
+                  },
+                  {
+                    key: 'noiseSuppression',
+                    label: '噪声抑制',
+                    desc: '压低持续的背景噪声，让人声更清楚。',
+                  },
+                  {
+                    key: 'autoGainControl',
+                    label: '自动增益',
+                    desc: '自动调整麦克风灵敏度，让小声和大声更均衡。',
+                  },
+                ] as Array<{
+                  key: keyof MicProcessingOptions;
+                  label: string;
+                  desc: string;
+                }>
+              ).map((item) => (
+                <div className="sh-set-row us-setting-row" key={item.key}>
+                  <div className="sh-set-row-text">
+                    <div className="sh-set-label">{item.label}</div>
+                    <div className="sh-set-desc">{item.desc}</div>
+                  </div>
+                  <Switch
+                    className="sh-notify-switch us-notify-switch"
+                    size="default"
+                    checked={micProcessing[item.key]}
+                    onChange={(checked) => onMicProcessingChange?.(item.key, checked)}
+                    aria-label={item.label}
+                  />
+                </div>
+              ))}
+              <p className="us-device-note">
+                某些麦克风或系统驱动可能忽略这些开关，实际效果以设备支持为准。
+              </p>
+            </div>
+
+            <div className="us-section">
+              <h4 className="us-section-title">进服开麦行为</h4>
+              <p className="us-desc">
+                控制进入服务器或重连时是否自动打开麦克风；手动点麦克风按钮不受影响。两个开关都会保存在本机。
+              </p>
+              <div className="sh-set-row us-setting-row">
+                <div className="sh-set-row-text">
+                  <div className="sh-set-label">允许自动开麦</div>
+                  <div className="sh-set-desc">
+                    关闭后，进服、重连等任何自动开麦都会被阻止；你仍可手动开麦。
+                  </div>
+                </div>
+                <Switch
+                  className="sh-notify-switch us-notify-switch"
+                  size="default"
+                  checked={autoMicEnabled}
+                  onChange={(checked) => onAutoMicEnabledChange?.(checked)}
+                  aria-label="允许自动开麦"
+                />
+              </div>
+              <div className="sh-set-row us-setting-row">
+                <div className="sh-set-row-text">
+                  <div className="sh-set-label">进服时恢复上次开麦状态</div>
+                  <div className="sh-set-desc">
+                    {autoMicEnabled
+                      ? '开启后，进入服务器或重连时按上次离开时的麦克风开关自动决定是否开麦（14 天内有效）；关闭则进服保持闭麦。'
+                      : '「允许自动开麦」已关闭，进服时不会自动开麦；此选项暂不生效。'}
+                  </div>
+                </div>
+                <Switch
+                  className="sh-notify-switch us-notify-switch"
+                  size="default"
+                  checked={restoreMicState}
+                  disabled={!autoMicEnabled}
+                  onChange={(checked) => onRestoreMicStateChange?.(checked)}
+                  aria-label="进服时恢复上次开麦状态"
+                />
+              </div>
+              <p className="us-device-note">
+                自动开麦仍需要浏览器或客户端已经授予麦克风权限；没有权限时会保持闭麦。
+              </p>
             </div>
 
             {isClient && (
