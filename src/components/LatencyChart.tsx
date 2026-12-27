@@ -1,10 +1,12 @@
 import type { PingPoint } from '../pingStats';
 
-const WIDTH = 300;
-const HEIGHT = 150;
-const PAD = { left: 42, right: 10, top: 16, bottom: 28 };
-const PLOT_W = WIDTH - PAD.left - PAD.right;
-const PLOT_H = HEIGHT - PAD.top - PAD.bottom;
+// 与 .sh-lat-panel 的 264px 宽度对齐，避免 SVG 缩放后刻度字过小。
+const WIDTH = 264;
+const HEIGHT = 144;
+// top 为顶部 ms 单位留出独立空间；left 按刻度位数动态计算，避免数字被裁切。
+const TOP_PAD = 28;
+const RIGHT_PAD = 4;
+const BOTTOM_PAD = 26;
 /** 与 App 记录的滚动历史窗口保持一致：横轴固定显示最近 60 秒。 */
 const WINDOW_MS = 60_000;
 
@@ -54,8 +56,12 @@ export default function LatencyChart({ points }: LatencyChartProps) {
   const yTicks: number[] = [];
   for (let v = 0; v <= yMax + step * 0.001; v += step) yTicks.push(v);
 
-  const xOf = (t: number) => PAD.left + ((t - start) / WINDOW_MS) * PLOT_W;
-  const yOf = (ms: number) => PAD.top + (1 - Math.min(ms, yMax) / yMax) * PLOT_H;
+  const maxLabelChars = Math.max(...yTicks.map((v) => String(Math.round(v)).length));
+  const leftPad = Math.max(26, maxLabelChars * 6 + 8);
+  const plotW = WIDTH - leftPad - RIGHT_PAD;
+  const plotH = HEIGHT - TOP_PAD - BOTTOM_PAD;
+  const xOf = (t: number) => leftPad + ((t - start) / WINDOW_MS) * plotW;
+  const yOf = (ms: number) => TOP_PAD + (1 - Math.min(ms, yMax) / yMax) * plotH;
   const linePoints = visible
     .map((p) => `${xOf(p.t).toFixed(1)},${yOf(p.ms).toFixed(1)}`)
     .join(' ');
@@ -71,7 +77,7 @@ export default function LatencyChart({ points }: LatencyChartProps) {
         aria-label={`最近 60 秒总延迟曲线，最新 ${Math.round(lastPoint.ms)} 毫秒`}
       >
         <title>最近 60 秒总延迟曲线</title>
-        <text className="sh-lat-unit" x={PAD.left - 6} y={PAD.top - 5} textAnchor="end">
+        <text className="sh-lat-unit" x={leftPad - 6} y={12} textAnchor="end">
           ms
         </text>
         {yTicks.map((v) => {
@@ -80,14 +86,14 @@ export default function LatencyChart({ points }: LatencyChartProps) {
             <g key={`y-${v}`}>
               <line
                 className="sh-lat-grid"
-                x1={PAD.left}
-                x2={WIDTH - PAD.right}
+                x1={leftPad}
+                x2={WIDTH - RIGHT_PAD}
                 y1={y}
                 y2={y}
               />
               <text
                 className="sh-lat-tick"
-                x={PAD.left - 6}
+                x={leftPad - 6}
                 y={y + 3.5}
                 textAnchor="end"
               >
@@ -106,8 +112,8 @@ export default function LatencyChart({ points }: LatencyChartProps) {
                 className="sh-lat-axis"
                 x1={x}
                 x2={x}
-                y1={PAD.top + PLOT_H}
-                y2={PAD.top + PLOT_H + 3}
+                y1={TOP_PAD + plotH}
+                y2={TOP_PAD + plotH + 3}
               />
               <text
                 className="sh-lat-tick"
@@ -122,17 +128,17 @@ export default function LatencyChart({ points }: LatencyChartProps) {
         })}
         <line
           className="sh-lat-axis"
-          x1={PAD.left}
-          x2={PAD.left}
-          y1={PAD.top}
-          y2={PAD.top + PLOT_H}
+          x1={leftPad}
+          x2={leftPad}
+          y1={TOP_PAD}
+          y2={TOP_PAD + plotH}
         />
         <line
           className="sh-lat-axis"
-          x1={PAD.left}
-          x2={WIDTH - PAD.right}
-          y1={PAD.top + PLOT_H}
-          y2={PAD.top + PLOT_H}
+          x1={leftPad}
+          x2={WIDTH - RIGHT_PAD}
+          y1={TOP_PAD + plotH}
+          y2={TOP_PAD + plotH}
         />
         {visible.length > 1 && (
           <polyline className="sh-lat-line" points={linePoints} fill="none" />
