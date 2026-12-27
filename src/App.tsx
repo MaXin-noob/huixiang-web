@@ -4,7 +4,13 @@ import { showError } from './feedback';
 import { Gateway, tokenRequired } from './gateway';
 import { GATEWAY_ORIGIN, gatewayWsUrl } from './gatewayOrigin';
 import { gatewayWakeText, runGatewayWake, withGatewayTimeout } from './gatewayWake';
-import { PingWindow, type PingSample } from './pingStats';
+import {
+  appendPingPoint,
+  PING_HISTORY_INTERVAL_MS,
+  PingWindow,
+  type PingPoint,
+  type PingSample,
+} from './pingStats';
 import {
   accountNickname,
   DEFAULT_POKE_TEXT,
@@ -119,6 +125,16 @@ export default function App() {
   // 两段各一个 5 秒滑动窗口，把每秒的瞬时探针攒成均值与标准差。
   const gwPingWindow = useRef(new PingWindow(5000));
   const srvPingWindow = useRef(new PingWindow(5000));
+  // 总延迟曲线：最近 60 秒、每秒一个采样点（只在两段样本都就绪时记录）。
+  const [pingHistory, setPingHistory] = useState<PingPoint[]>([]);
+  const pingTotal = useMemo<PingSample | null>(() => {
+    if (ping.gateway == null || ping.server == null) return null;
+    // 两段串联：均值直接相加；标准差按独立误差合成（σ = √(σ₁² + σ₂²)）。
+    return {
+      mean: ping.gateway.mean + ping.server.mean,
+      std: Math.hypot(ping.gateway.std, ping.server.std),
+    };
+  }, [ping]);
   const [micOn, setMicOn] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
   const [audioReady, setAudioReady] = useState(false);
@@ -233,6 +249,21 @@ export default function App() {
   });
   // 回调里要读最新状态，不能靠闭包
   const stateRef = useRef<State | null>(null);
+
+  // 总延迟曲线：连接稳定后每秒记录一次 gateway.mean + server.mean，保留最近 60 秒。
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      if (stateRef.current?.phase !== 'connected') return;
+      const gateway = gwPingWindow.current.snapshot();
+      const server = srvPingWindow.current.snapshot();
+      if (!gateway || !server) return;
+      const now = Date.now();
+      setPingHistory((prev) =>
+        appendPingPoint(prev, { t: now, ms: Math.max(0, gateway.mean + server.mean) }),
+      );
+    }, PING_HISTORY_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     void tokenRequired()
@@ -446,6 +477,7 @@ export default function App() {
             setConnecting(false);
             srvPingWindow.current.reset();
             setPing((p) => (p.server == null ? p : { ...p, server: null }));
+            setPingHistory([]);
             return;
           }
           const prevPhase = stateRef.current?.phase;
@@ -507,6 +539,7 @@ export default function App() {
             // 已经不在语音连接里了，服务器那半段延迟作废；网关那半段还活着
             srvPingWindow.current.reset();
             setPing((p) => (p.server == null ? p : { ...p, server: null }));
+            setPingHistory([]);
           }
           if (s.error) setError(s.error);
         },
@@ -643,6 +676,7 @@ export default function App() {
           gwPingWindow.current.reset();
           srvPingWindow.current.reset();
           setPing({ gateway: null, server: null });
+          setPingHistory([]);
           setAccount(guestAccount());
           setBookmarks(emptyBookmarks());
           setFriends(emptyContacts());
@@ -739,6 +773,7 @@ export default function App() {
     gwPingWindow.current.reset();
     srvPingWindow.current.reset();
     setPing({ gateway: null, server: null });
+    setPingHistory([]);
     setConnecting(false);
   }, [talking]);
 
@@ -790,6 +825,7 @@ export default function App() {
       gwPingWindow.current.reset();
       srvPingWindow.current.reset();
       setPing({ gateway: null, server: null });
+      setPingHistory([]);
       // 记住的是「用户自己的昵称」：登录时连进来用的是账号名，退出登录后重连还要回到自定义昵称
       const remembered = opts.nickname === store.nickname() ? opts.nickname : store.nickname() || opts.nickname;
       lastAddress.current = { address: opts.host, nickname: remembered, guest: opts.guest,
@@ -1404,8 +1440,8 @@ export default function App() {
         onAccountRefresh={accountRefresh}
         onAvatarChange={changeAccountAvatar}
         onAvatarRemove={removeAccountAvatarNow}
-        pingGateway={ping.gateway}
-        pingServer={ping.server}
+        pingTotal={pingTotal}
+        pingHistory={pingHistory}
         micOn={micOn}
         micLevel={micLevel}
         micGain={micGain}
@@ -1478,7 +1514,8 @@ export default function App() {
     cloud,
     cloudChat,
     cloudNotice,
-    ping,
+    pingTotal,
+    pingHistory,
     tokenNeeded,
     token,
     connecting,
