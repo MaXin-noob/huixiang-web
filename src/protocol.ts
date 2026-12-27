@@ -587,6 +587,13 @@ export const store = {
   notify(): boolean {
     return localStorage.getItem(KEY.notify) === '1';
   },
+  /** 桌面通知的用户偏好：true=明确开启，false=明确关闭，null=从未设置。 */
+  notifyPreference(): boolean | null {
+    const raw = localStorage.getItem(KEY.notify);
+    if (raw === '1') return true;
+    if (raw === '0') return false;
+    return null;
+  },
   setNotify(v: boolean) {
     localStorage.setItem(KEY.notify, v ? '1' : '0');
   },
