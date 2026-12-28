@@ -20,6 +20,8 @@ Thumbs.db
 # 本地临时产物
 .tmp/
 .tmp-shots/
+.tmp-*
+.dsh-email-downloads/
 
 # 网关频道聊天历史（运行时落盘，含真实聊天数据）
 chat-history/
