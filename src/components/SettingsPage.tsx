@@ -10,6 +10,8 @@ import {
   IconVersionStroked,
 } from '@douyinfe/semi-icons';
 import { version as webVersion } from '../../package.json';
+import { githubStatus, unbindGithub } from '../account';
+import { gatewayUrl } from '../gatewayOrigin';
 import { clientPlatformLabel, getHuiXiangClient } from '../clientEnv';
 import {
   DEFAULT_MIC_PROCESSING,
@@ -145,6 +147,97 @@ export default function SettingsPage(props: SettingsPageProps) {
   const [category, setCategory] = useState<CategoryKey>('profile');
   const contentRef = useRef<HTMLDivElement | null>(null);
   const scrollLockUntilRef = useRef(0);
+
+  // ====== GitHub 账号绑定 ======
+  const [githubState, setGithubState] = useState<{
+    loading: boolean;
+    bound: boolean;
+    login: string;
+    rememberEnabled: boolean;
+    error: string;
+  }>({ loading: false, bound: false, login: '', rememberEnabled: true, error: '' });
+  const [githubNotice, setGithubNotice] = useState('');
+  const [githubBusy, setGithubBusy] = useState(false);
+  const [githubReload, setGithubReload] = useState(0);
+
+  useEffect(() => {
+    if (account.phase !== 'signedIn') {
+      setGithubState({ loading: false, bound: false, login: '', rememberEnabled: true, error: '' });
+      return;
+    }
+    let cancelled = false;
+    setGithubState((prev) => ({ ...prev, loading: true, error: '' }));
+    void githubStatus(account.fileToken ?? '').then((res) => {
+      if (cancelled) return;
+      if (!res) {
+        setGithubState((prev) => ({ ...prev, loading: false, error: '读取 GitHub 绑定状态失败' }));
+        return;
+      }
+      setGithubState({
+        loading: false,
+        bound: res.bound,
+        login: res.login ?? '',
+        rememberEnabled: res.rememberEnabled !== false,
+        error: '',
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [account.phase, account.fileToken, account.username, githubReload]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('github_bind');
+    if (!code) return;
+    const text =
+      code === 'ok'
+        ? 'GitHub 绑定成功'
+        : code === 'disabled'
+          ? '请先开启记住登录后再绑定 GitHub'
+          : code === 'expired'
+            ? '登录状态已过期，请重新登录后再绑定'
+            : code === 'login'
+              ? '请先登录 myTeamSpeak 账号后再绑定'
+              : 'GitHub 绑定失败，请重试';
+    setGithubNotice(text);
+    params.delete('github_bind');
+    const rest = params.toString();
+    window.history.replaceState(
+      null,
+      '',
+      window.location.pathname + (rest ? `?${rest}` : '') + window.location.hash,
+    );
+  }, []);
+
+  const startBindGithub = () => {
+    window.location.href = gatewayUrl('/auth/github/bind/start');
+  };
+
+  const unbindGithubAction = async () => {
+    if (githubBusy) return;
+    setGithubBusy(true);
+    setGithubNotice('');
+    const error = await unbindGithub(account.fileToken ?? '');
+    if (error) {
+      setGithubNotice(error);
+      setGithubBusy(false);
+      return;
+    }
+    setGithubState((prev) => ({ ...prev, bound: false, login: '' }));
+    setGithubNotice('已解绑 GitHub');
+    const res = await githubStatus(account.fileToken ?? '');
+    if (res) {
+      setGithubState({
+        loading: false,
+        bound: res.bound,
+        login: res.login ?? '',
+        rememberEnabled: res.rememberEnabled !== false,
+        error: '',
+      });
+    }
+    setGithubBusy(false);
+  };
   const client = getHuiXiangClient();
   const isClient = client !== null;
   const visibleCategories = isClient
@@ -390,6 +483,60 @@ export default function SettingsPage(props: SettingsPageProps) {
               </div>
               {account.phase !== 'signedIn' && (
                 <div className="sh-set-hint">提示：头像属于 myTeamSpeak 账号，先在连接页登录后再来设置。</div>
+              )}
+            </div>
+
+            <div className="us-section">
+              <h4 className="us-section-title">账号绑定</h4>
+              <p className="us-desc">
+                绑定 GitHub 后可直接用 GitHub 登录当前 myTeamSpeak 账号；绑定长期有效，可随时解绑。
+              </p>
+              {account.phase !== 'signedIn' ? (
+                <div className="sh-set-hint">先登录 myTeamSpeak 账号后再绑定</div>
+              ) : (
+                <>
+                  <div className="sh-set-row us-setting-row">
+                    <div className="sh-set-row-text">
+                      <div className="sh-set-label">GitHub</div>
+                      <div className="sh-set-desc">
+                        {githubState.loading
+                          ? '正在读取绑定状态…'
+                          : githubState.error
+                            ? githubState.error
+                            : githubState.bound
+                              ? `已绑定 @${githubState.login}`
+                              : '未绑定'}
+                      </div>
+                    </div>
+                    {githubState.loading ? null : githubState.error ? (
+                      <Button size="small" disabled={githubBusy} onClick={() => setGithubReload((n) => n + 1)}>
+                        重试
+                      </Button>
+                    ) : githubState.bound ? (
+                      <Button size="small" type="danger" disabled={githubBusy} onClick={() => void unbindGithubAction()}>
+                        {githubBusy ? '解绑中…' : '解绑'}
+                      </Button>
+                    ) : (
+                      <Button
+                        size="small"
+                        theme="solid"
+                        type="primary"
+                        disabled={githubBusy || !githubState.rememberEnabled}
+                        onClick={startBindGithub}
+                      >
+                        绑定 GitHub
+                      </Button>
+                    )}
+                  </div>
+                  {!githubState.rememberEnabled && (
+                    <div className="sh-set-hint">请先开启记住登录后再绑定 GitHub。</div>
+                  )}
+                  {githubNotice && (
+                    <div className="sh-set-hint" role="status">
+                      {githubNotice}
+                    </div>
+                  )}
+                </>
               )}
             </div>
 
