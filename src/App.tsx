@@ -828,12 +828,12 @@ export default function App() {
   const booted = useRef(false);
   useEffect(() => {
     if (!tokenChecked || booted.current) return;
-    if (tokenNeeded && !store.token().trim()) return;
+    if (tokenNeeded && !token.trim()) return;
     booted.current = true;
-    void openGateway(tokenNeeded ? store.token() : '').catch(() => {
+    void openGateway(tokenNeeded ? token : '').catch(() => {
       /* 自动恢复失败不该打扰用户：手动点连接时还会再试一次 */
     });
-  }, [tokenChecked, tokenNeeded, openGateway]);
+  }, [tokenChecked, tokenNeeded, token, openGateway]);
 
   const disconnect = useCallback(() => {
     // 断开前记一笔当前的麦克风/扬声器开关，短暂退出再进来能恢复
