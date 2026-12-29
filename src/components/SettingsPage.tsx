@@ -10,7 +10,7 @@ import {
   IconVersionStroked,
 } from '@douyinfe/semi-icons';
 import { version as webVersion } from '../../package.json';
-import { githubStatus, unbindGithub } from '../account';
+import { githubStatus, mapayStatus, unbindGithub, unbindMapay, type MapayProvider, type MapayStatus } from '../account';
 import { gatewayUrl } from '../gatewayOrigin';
 import { clientPlatformLabel, getHuiXiangClient } from '../clientEnv';
 import {
@@ -188,20 +188,40 @@ export default function SettingsPage(props: SettingsPageProps) {
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const code = params.get('github_bind');
-    if (!code) return;
-    const text =
-      code === 'ok'
-        ? 'GitHub 绑定成功'
-        : code === 'disabled'
-          ? '请先开启记住登录后再绑定 GitHub'
-          : code === 'expired'
-            ? '登录状态已过期，请重新登录后再绑定'
-            : code === 'login'
-              ? '请先登录 myTeamSpeak 账号后再绑定'
-              : 'GitHub 绑定失败，请重试';
-    setGithubNotice(text);
-    params.delete('github_bind');
+    const githubCode = params.get('github_bind');
+    const mapayCode = params.get('mapay_bind');
+    const mapayType = params.get('mapay_type');
+    if (!githubCode && !mapayCode) return;
+    if (githubCode) {
+      params.delete('github_bind');
+      const text =
+        githubCode === 'ok'
+          ? 'GitHub 绑定成功'
+          : githubCode === 'disabled'
+            ? '请先开启记住登录后再绑定 GitHub'
+            : githubCode === 'expired'
+              ? '登录状态已过期，请重新登录后再绑定'
+              : githubCode === 'login'
+                ? '请先登录 myTeamSpeak 账号后再绑定'
+                : 'GitHub 绑定失败，请重试';
+      setGithubNotice(text);
+    }
+    if (mapayCode) {
+      params.delete('mapay_bind');
+      params.delete('mapay_type');
+      const label = mapayType === 'wx' ? '微信' : mapayType === 'alipay' ? '支付宝' : 'QQ';
+      const text =
+        mapayCode === 'ok'
+          ? `${label} 绑定成功`
+          : mapayCode === 'disabled'
+            ? '请先开启记住登录后再绑定'
+            : mapayCode === 'expired'
+              ? '登录状态已过期，请重新登录后再绑定'
+              : mapayCode === 'login'
+                ? '请先登录 myTeamSpeak 账号后再绑定'
+                : `${label} 绑定失败，请重试`;
+      setMapayNotice(text);
+    }
     const rest = params.toString();
     window.history.replaceState(
       null,
@@ -237,6 +257,92 @@ export default function SettingsPage(props: SettingsPageProps) {
       });
     }
     setGithubBusy(false);
+  };
+
+  // ====== QQ / 微信 聚合登录绑定 ======
+  const [mapayState, setMapayState] = useState<{
+    loading: boolean;
+    qqBound: boolean;
+    qqLogin: string;
+    wxBound: boolean;
+    wxLogin: string;
+    rememberEnabled: boolean;
+    error: string;
+  }>({ loading: false, qqBound: false, qqLogin: '', wxBound: false, wxLogin: '', rememberEnabled: true, error: '' });
+  const [mapayNotice, setMapayNotice] = useState('');
+  const [mapayBusy, setMapayBusy] = useState<'' | MapayProvider>('');
+  const [mapayReload, setMapayReload] = useState(0);
+
+  const applyMapayStatus = (res: MapayStatus) => {
+    setMapayState({
+      loading: false,
+      qqBound: res.bindings.qq.bound,
+      qqLogin: res.bindings.qq.login ?? '',
+      wxBound: res.bindings.wx.bound,
+      wxLogin: res.bindings.wx.login ?? '',
+      rememberEnabled: res.rememberEnabled !== false,
+      error: '',
+    });
+  };
+
+  useEffect(() => {
+    if (account.phase !== 'signedIn') {
+      setMapayState({
+        loading: false,
+        qqBound: false,
+        qqLogin: '',
+        wxBound: false,
+        wxLogin: '',
+        rememberEnabled: true,
+        error: '',
+      });
+      return;
+    }
+    let cancelled = false;
+    setMapayState((prev) => ({ ...prev, loading: true, error: '' }));
+    void mapayStatus(account.fileToken ?? '').then((res) => {
+      if (cancelled) return;
+      if (!res) {
+        setMapayState((prev) => ({ ...prev, loading: false, error: '读取 QQ/微信绑定状态失败' }));
+        return;
+      }
+      setMapayState({
+        loading: false,
+        qqBound: res.bindings.qq.bound,
+        qqLogin: res.bindings.qq.login ?? '',
+        wxBound: res.bindings.wx.bound,
+        wxLogin: res.bindings.wx.login ?? '',
+        rememberEnabled: res.rememberEnabled !== false,
+        error: '',
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [account.phase, account.fileToken, account.username, mapayReload]);
+
+  const startBindMapay = (type: MapayProvider) => {
+    window.location.href = gatewayUrl(`/auth/mapay/bind/start?type=${type}`);
+  };
+
+  const unbindMapayAction = async (type: MapayProvider) => {
+    if (mapayBusy) return;
+    setMapayBusy(type);
+    setMapayNotice('');
+    const error = await unbindMapay(account.fileToken ?? '', type);
+    if (error) {
+      setMapayNotice(error);
+      setMapayBusy('');
+      return;
+    }
+    const label = type === 'wx' ? '微信' : 'QQ';
+    setMapayState((prev) =>
+      type === 'wx' ? { ...prev, wxBound: false, wxLogin: '' } : { ...prev, qqBound: false, qqLogin: '' },
+    );
+    setMapayNotice(`已解绑${label}`);
+    const res = await mapayStatus(account.fileToken ?? '');
+    if (res) applyMapayStatus(res);
+    setMapayBusy('');
   };
   const client = getHuiXiangClient();
   const isClient = client !== null;
@@ -489,7 +595,7 @@ export default function SettingsPage(props: SettingsPageProps) {
             <div className="us-section">
               <h4 className="us-section-title">账号绑定</h4>
               <p className="us-desc">
-                绑定 GitHub 后可直接用 GitHub 登录当前 myTeamSpeak 账号；绑定长期有效，可随时解绑。
+                绑定后可直接用对应账号登录当前 myTeamSpeak 账号；绑定长期有效，可随时解绑。
               </p>
               {account.phase !== 'signedIn' ? (
                 <div className="sh-set-hint">先登录 myTeamSpeak 账号后再绑定</div>
@@ -531,12 +637,64 @@ export default function SettingsPage(props: SettingsPageProps) {
                       </div>
                     )}
                   </div>
-                  {!githubState.rememberEnabled && (
-                    <div className="sh-set-hint">请先开启记住登录后再绑定 GitHub。</div>
+                  {(
+                    [
+                      { key: 'qq' as const, label: 'QQ', bound: mapayState.qqBound, login: mapayState.qqLogin },
+                      { key: 'wx' as const, label: '微信', bound: mapayState.wxBound, login: mapayState.wxLogin },
+                    ]
+                  ).map(({ key, label, bound, login }) => (
+                    <div className="sh-set-row us-setting-row" key={key}>
+                      <div className="sh-set-row-text">
+                        <div className="sh-set-label">{label}</div>
+                        <div className="sh-set-desc">
+                          {mapayState.loading
+                            ? '正在读取绑定状态…'
+                            : mapayState.error
+                              ? mapayState.error
+                              : bound
+                                ? `已绑定${login ? ` ${login}` : ''}`
+                                : '未绑定'}
+                        </div>
+                      </div>
+                      {!mapayState.loading && (
+                        <div className="us-row">
+                          {mapayState.error ? (
+                            <Button disabled={mapayBusy !== ''} onClick={() => setMapayReload((n) => n + 1)}>
+                              重试
+                            </Button>
+                          ) : bound ? (
+                            <Button
+                              type="danger"
+                              disabled={mapayBusy !== ''}
+                              onClick={() => void unbindMapayAction(key)}
+                            >
+                              {mapayBusy === key ? '解绑中…' : '解绑'}
+                            </Button>
+                          ) : (
+                            <Button
+                              theme="solid"
+                              type="primary"
+                              disabled={mapayBusy !== '' || !mapayState.rememberEnabled}
+                              onClick={() => startBindMapay(key)}
+                            >
+                              绑定{label}
+                            </Button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                  {(!githubState.rememberEnabled || !mapayState.rememberEnabled) && (
+                    <div className="sh-set-hint">请先开启记住登录后再绑定。</div>
                   )}
                   {githubNotice && (
                     <div className="sh-set-hint" role="status">
                       {githubNotice}
+                    </div>
+                  )}
+                  {mapayNotice && (
+                    <div className="sh-set-hint" role="status">
+                      {mapayNotice}
                     </div>
                   )}
                 </>

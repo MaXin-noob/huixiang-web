@@ -186,24 +186,49 @@ export default function ConnectPage({
   // 一进来就停在 MyTeamSpeak 登录（要游客登录再点页签），符合「默认打开即是登录页」
   const [mode, setMode] = useState<Mode>('account');
 
-  // GitHub 授权回调带回来的结果：常驻提示 + 去掉 query，避免刷新重复提示。
+  // 第三方登录授权回调带回来的结果：常驻提示 + 去掉 query，避免刷新重复提示。
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const code = params.get('github_login');
-    if (!code) return;
-    if (code === 'ok') {
-      Toast.info({ content: '登录成功', duration: 2.5 });
-    } else {
-      const text =
-        code === 'unbound'
-          ? '尚未绑定 My TeamSpeak 账号'
-          : code === 'expired'
-            ? '绑定的 My TeamSpeak 账号登录已失效，请重新绑定'
-            : 'GitHub 登录失败，请重试';
+    const githubCode = params.get('github_login');
+    const mapayCode = params.get('mapay_login');
+    const mapayType = params.get('mapay_type');
+    let changed = false;
+    const fail = (text: string) => {
       setLoginError(text);
       showError({ content: text, duration: 4 });
+    };
+
+    if (githubCode) {
+      changed = true;
+      params.delete('github_login');
+      if (githubCode === 'ok') {
+        Toast.info({ content: '登录成功', duration: 2.5 });
+      } else if (githubCode === 'unbound') {
+        fail('尚未绑定 My TeamSpeak 账号');
+      } else if (githubCode === 'expired') {
+        fail('绑定的 My TeamSpeak 账号登录已失效，请重新绑定');
+      } else {
+        fail('GitHub 登录失败，请重试');
+      }
     }
-    params.delete('github_login');
+
+    if (mapayCode) {
+      changed = true;
+      params.delete('mapay_login');
+      params.delete('mapay_type');
+      if (mapayCode === 'ok') {
+        Toast.info({ content: '登录成功', duration: 2.5 });
+      } else if (mapayCode === 'unbound') {
+        fail('尚未绑定 My TeamSpeak 账号');
+      } else if (mapayCode === 'expired') {
+        fail('绑定的 My TeamSpeak 账号登录已失效，请重新绑定');
+      } else {
+        const label = mapayType === 'wx' ? '微信' : mapayType === 'alipay' ? '支付宝' : 'QQ';
+        fail(`${label} 登录失败，请重试`);
+      }
+    }
+
+    if (!changed) return;
     const rest = params.toString();
     window.history.replaceState(
       null,
@@ -212,14 +237,15 @@ export default function ConnectPage({
     );
   }, []);
 
-  const startGithubLogin = () => {
+  const startSocialLogin = (target: 'github' | 'qq' | 'wx') => {
     if (!agreed) {
       const text = '请先阅读并同意用户服务协议和隐私政策';
       setLoginError(text);
       showError({ content: text, duration: 3 });
       return;
     }
-    window.location.href = gatewayUrl('/auth/github/start');
+    window.location.href =
+      target === 'github' ? gatewayUrl('/auth/github/start') : gatewayUrl(`/auth/mapay/start?type=${target}`);
   };
   // 捂眼：只要光标落在密码类输入框里，右边的小家伙就集体避开视线
   const [hiding, setHiding] = useState(false);
@@ -1005,11 +1031,18 @@ export default function ConnectPage({
                       key={social.id}
                       htmlType="button"
                       className="login-social btn-semi"
-                      onClick={() =>
-                        social.id === 'github'
-                          ? startGithubLogin()
-                          : Toast.info({ content: '该功能正在开发中，敬请期待', duration: 2.5 })
-                      }
+                      onClick={() => {
+                        const target =
+                          social.id === 'github'
+                            ? 'github'
+                            : social.id === 'qq'
+                              ? 'qq'
+                              : social.id === 'wechat'
+                                ? 'wx'
+                                : null;
+                        if (target) startSocialLogin(target);
+                        else Toast.info({ content: '该功能正在开发中，敬请期待', duration: 2.5 });
+                      }}
                     >
                       {social.icon}
                       {social.label}
