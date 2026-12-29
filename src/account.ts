@@ -155,3 +155,55 @@ export async function forgetAccount(): Promise<void> {
     /* cookie 到期也会自己失效 */
   }
 }
+
+// ====== GitHub 账号绑定 ======
+//
+// 绑定/解绑都走网关 HTTP 接口，凭账号消息里的 fileToken（X-File-Token）认当前 myTS 会话；
+// 同时带上 cookie 兜底。GitHub 的 secret 与加密密钥只在网关，前端只拿状态与结果。
+
+export interface GitHubStatus {
+  bound: boolean;
+  login: string | null;
+  /** 网关是否开启了记住登录（关闭时无法绑定，因为绑定要依赖 cookie 后的 myTS 快照）。 */
+  rememberEnabled?: boolean;
+}
+
+/** 查询当前 myTS 账号的 GitHub 绑定状态；失败返回 null。 */
+export async function githubStatus(token: string): Promise<GitHubStatus | null> {
+  try {
+    const headers: Record<string, string> = {};
+    if (token) headers['X-File-Token'] = token;
+    const res = await fetch(gatewayUrl('/auth/github/status'), {
+      method: 'GET',
+      headers,
+      credentials: 'include',
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as Partial<GitHubStatus>;
+    return {
+      bound: data.bound === true,
+      login: typeof data.login === 'string' ? data.login : null,
+      rememberEnabled: data.rememberEnabled !== false,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** 解绑当前 myTS 账号的 GitHub 绑定：成功返回 null，否则返回给用户看的错误。 */
+export async function unbindGithub(token: string): Promise<string | null> {
+  try {
+    const headers: Record<string, string> = {};
+    if (token) headers['X-File-Token'] = token;
+    const res = await fetch(gatewayUrl('/auth/github/unbind'), {
+      method: 'POST',
+      headers,
+      credentials: 'include',
+    });
+    if (res.ok || res.status === 204) return null;
+    const text = (await res.text().catch(() => '')).trim();
+    return text || `解绑失败（HTTP ${res.status}）`;
+  } catch {
+    return '解绑失败，检查网络后再试';
+  }
+}

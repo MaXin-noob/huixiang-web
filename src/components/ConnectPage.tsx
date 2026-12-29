@@ -4,6 +4,7 @@ import { showError } from '../feedback';
 import { IconAlertCircle, IconGlobe, IconKey, IconLock, IconServer, IconUser } from '@douyinfe/semi-icons';
 import { accountErrorText } from '../account';
 import { DIRECT_SERVER, DIRECT_SERVER_INVALID, DIRECT_SERVER_RAW } from '../directServer';
+import { gatewayUrl } from '../gatewayOrigin';
 import { gatewayWakeText } from '../gatewayWake';
 import { parseAddress } from '../serverAddress';
 import {
@@ -184,6 +185,42 @@ export default function ConnectPage({
   };
   // 一进来就停在 MyTeamSpeak 登录（要游客登录再点页签），符合「默认打开即是登录页」
   const [mode, setMode] = useState<Mode>('account');
+
+  // GitHub 授权回调带回来的结果：常驻提示 + 去掉 query，避免刷新重复提示。
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const code = params.get('github_login');
+    if (!code) return;
+    if (code === 'ok') {
+      Toast.info({ content: '登录成功', duration: 2.5 });
+    } else {
+      const text =
+        code === 'unbound'
+          ? '尚未绑定 My TeamSpeak 账号'
+          : code === 'expired'
+            ? '绑定的 My TeamSpeak 账号登录已失效，请重新绑定'
+            : 'GitHub 登录失败，请重试';
+      setLoginError(text);
+      showError({ content: text, duration: 4 });
+    }
+    params.delete('github_login');
+    const rest = params.toString();
+    window.history.replaceState(
+      null,
+      '',
+      window.location.pathname + (rest ? `?${rest}` : '') + window.location.hash,
+    );
+  }, []);
+
+  const startGithubLogin = () => {
+    if (!agreed) {
+      const text = '请先阅读并同意用户服务协议和隐私政策';
+      setLoginError(text);
+      showError({ content: text, duration: 3 });
+      return;
+    }
+    window.location.href = gatewayUrl('/auth/github/start');
+  };
   // 捂眼：只要光标落在密码类输入框里，右边的小家伙就集体避开视线
   const [hiding, setHiding] = useState(false);
   // 直连入口的本地状态：本次挂载是否已经发起过自动进入、以及手动重试的触发计数。
@@ -968,7 +1005,11 @@ export default function ConnectPage({
                       key={social.id}
                       htmlType="button"
                       className="login-social btn-semi"
-                      onClick={() => Toast.info({ content: '该功能正在开发中，敬请期待', duration: 2.5 })}
+                      onClick={() =>
+                        social.id === 'github'
+                          ? startGithubLogin()
+                          : Toast.info({ content: '该功能正在开发中，敬请期待', duration: 2.5 })
+                      }
                     >
                       {social.icon}
                       {social.label}
