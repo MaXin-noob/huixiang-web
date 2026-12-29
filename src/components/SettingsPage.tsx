@@ -508,24 +508,27 @@ export default function SettingsPage(props: SettingsPageProps) {
                               : '未绑定'}
                       </div>
                     </div>
-                    {githubState.loading ? null : githubState.error ? (
-                      <Button size="small" disabled={githubBusy} onClick={() => setGithubReload((n) => n + 1)}>
-                        重试
-                      </Button>
-                    ) : githubState.bound ? (
-                      <Button size="small" type="danger" disabled={githubBusy} onClick={() => void unbindGithubAction()}>
-                        {githubBusy ? '解绑中…' : '解绑'}
-                      </Button>
-                    ) : (
-                      <Button
-                        size="small"
-                        theme="solid"
-                        type="primary"
-                        disabled={githubBusy || !githubState.rememberEnabled}
-                        onClick={startBindGithub}
-                      >
-                        绑定 GitHub
-                      </Button>
+                    {!githubState.loading && (
+                      <div className="us-row">
+                        {githubState.error ? (
+                          <Button disabled={githubBusy} onClick={() => setGithubReload((n) => n + 1)}>
+                            重试
+                          </Button>
+                        ) : githubState.bound ? (
+                          <Button type="danger" disabled={githubBusy} onClick={() => void unbindGithubAction()}>
+                            {githubBusy ? '解绑中…' : '解绑'}
+                          </Button>
+                        ) : (
+                          <Button
+                            theme="solid"
+                            type="primary"
+                            disabled={githubBusy || !githubState.rememberEnabled}
+                            onClick={startBindGithub}
+                          >
+                            绑定 GitHub
+                          </Button>
+                        )}
+                      </div>
                     )}
                   </div>
                   {!githubState.rememberEnabled && (
