@@ -142,6 +142,9 @@ const SOCIALS = [
 let lastAddress = '';
 // 同一个账号的一次登录只自动进入直连服务器一次；退出登录后会重置。
 let directAutoJoinedOwner: string | null = null;
+// 一次页面会话内直连是否已经自动进入过：不能用 identityOwner 比较，
+// 账号资料刷新后邮箱/用户名变化会误判成新账号，离开服务器时又自动连回去。
+let directAutoJoinDone = false;
 
 /** 两个页签：登录 myTeamSpeak 账号，或者干脆当游客 */
 type Mode = 'account' | 'guest';
@@ -217,7 +220,11 @@ export default function ConnectPage({
       params.delete('mapay_login');
       params.delete('mapay_type');
       if (mapayCode === 'ok') {
-        Toast.info({ content: '登录成功', duration: 2.5 });
+        if (tokenNeeded && !token.trim()) {
+          fail('登录成功，请输入网关访问口令后继续');
+        } else {
+          Toast.info({ content: '登录成功', duration: 2.5 });
+        }
       } else if (mapayCode === 'unbound') {
         fail('尚未绑定 My TeamSpeak 账号');
       } else if (mapayCode === 'expired') {
@@ -235,7 +242,7 @@ export default function ConnectPage({
       '',
       window.location.pathname + (rest ? `?${rest}` : '') + window.location.hash,
     );
-  }, []);
+  }, [tokenNeeded, token]);
 
   const startSocialLogin = (target: 'github' | 'qq' | 'wx') => {
     if (!agreed) {
@@ -426,17 +433,19 @@ export default function ConnectPage({
   // 失败后由用户手动重试；离开服务器再次回到此页也不会反复自动进入。
   useEffect(() => {
     if (!signedIn) {
+      directAutoJoinDone = false;
       directAutoJoinedOwner = null;
       setDirectAttemptedOwner((prev) => (prev === null ? prev : null));
       return;
     }
     if (!DIRECT_SERVER || mode !== 'account' || connecting || !cloudIdentityReady) return;
     if (!agreed || (tokenNeeded && !token.trim())) return;
-    if (directAutoJoinedOwner === identityOwner) return;
+    if (directAutoJoinDone || directAutoJoinedOwner === identityOwner) return;
     // #join= / #live= 分享链接优先，别抢在分享连接之前自动进入直连服务器。
     if (/^#(?:join|live)=/.test(window.location.hash)) return;
     const autoNick = effectiveNickname(account, nickname).trim();
     if (!autoNick) return;
+    directAutoJoinDone = true;
     directAutoJoinedOwner = identityOwner;
     setDirectAttemptedOwner(identityOwner);
     lastError.current = null;
@@ -471,6 +480,7 @@ export default function ConnectPage({
   // 直连失败后由用户手动重试：解除一次性自动进入的标记并重新触发上面的 effect，
   // 不自动无限重试，也不把用户丢回完整大厅。
   const retryDirect = () => {
+    directAutoJoinDone = false;
     directAutoJoinedOwner = null;
     lastError.current = null;
     setLoginError(null);
@@ -481,7 +491,6 @@ export default function ConnectPage({
 
   // 从直连失败/离开状态返回登录页；清掉直连标记，下次登录可重新自动进入。
   const switchAccountFromDirect = () => {
-    directAutoJoinedOwner = null;
     lastError.current = null;
     setLoginError(null);
     setDirectAttemptedOwner(null);
@@ -642,7 +651,7 @@ export default function ConnectPage({
     !directBusy &&
     !directBlockReason &&
     !directAttempted &&
-    directAutoJoinedOwner === identityOwner;
+    directAutoJoinDone;
   const directFailed =
     directSurface &&
     !directBusy &&
@@ -912,7 +921,7 @@ export default function ConnectPage({
                         }
                       />
                     </div>
-                    <div className="login-field">{gatewayTokenField}</div>
+                    {tokenNeeded && <div className="login-field">{gatewayTokenField}</div>}
 
                     {showOtp ? (
                       <>

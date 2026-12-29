@@ -2661,6 +2661,135 @@
   flex: 0 0 auto;
 }
 
+/* 聊天图片大图预览（点缩略图弹出，覆盖整个视口） */
+.sh-img-viewer {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  flex-direction: column;
+  background: rgba(10, 10, 16, 0.88);
+  backdrop-filter: blur(4px);
+  animation: sh-img-viewer-in 0.15s ease;
+}
+
+@keyframes sh-img-viewer-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.sh-img-viewer-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 10px 14px;
+  color: #fff;
+}
+
+.sh-img-viewer-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+}
+
+.sh-img-viewer-size {
+  flex: 0 0 auto;
+  font-size: 12px;
+  opacity: 0.7;
+}
+
+.sh-img-viewer-tip {
+  flex: 0 0 auto;
+  margin-left: auto;
+  font-size: 12px;
+  opacity: 0.65;
+}
+
+.sh-img-viewer-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.sh-img-viewer-btn:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.sh-img-viewer-close {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: #fff;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.sh-img-viewer-close:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.sh-img-viewer-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  overflow: auto;
+  padding: 4px 16px 20px;
+  box-sizing: border-box;
+}
+
+.sh-img-viewer-img {
+  margin: auto;
+  max-width: 100%;
+  max-height: calc(100vh - 90px);
+  border-radius: 8px;
+  object-fit: contain;
+  cursor: zoom-in;
+  user-select: none;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+}
+
+.sh-img-viewer-stage.is-zoomed .sh-img-viewer-img {
+  max-width: none;
+  max-height: none;
+  width: auto;
+  height: auto;
+  cursor: zoom-out;
+}
+
+@media (max-width: 600px) {
+  .sh-img-viewer-tip {
+    display: none;
+  }
+
+  .sh-img-viewer-name {
+    flex: 1 1 auto;
+  }
+}
+
 /* 频道头像设置：图标预览 + 选择/移除按钮 */
 .sh-chan-icon-edit {
   gap: 8px;

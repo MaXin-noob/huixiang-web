@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Button } from '@douyinfe/semi-ui';
 import { showError } from '../feedback';
-import { IconDownload, IconFile } from '@douyinfe/semi-icons';
+import { IconClose, IconDownload, IconFile } from '@douyinfe/semi-icons';
 import { downloadFile, formatBytes, saveBlob } from '../files';
 import { getImageBlobCached, imageCacheKey } from '../imageCache';
 import type { ChatAttachmentInfo } from '../chatAttach';
@@ -18,6 +19,8 @@ export default function ChatAttachment({ att, token }: Props) {
   const [url, setUrl] = useState<string | null>(null);
   const [phase, setPhase] = useState<'loading' | 'ready' | 'error'>('loading');
   const [error, setError] = useState('');
+  const [viewerOpen, setViewerOpen] = useState(false);
+  const [zoomed, setZoomed] = useState(false);
 
   useEffect(() => {
     if (!isImage || !token) {
@@ -28,6 +31,8 @@ export default function ChatAttachment({ att, token }: Props) {
     let objectUrl: string | null = null;
     setPhase('loading');
     setError('');
+    setViewerOpen(false);
+    setZoomed(false);
     const key = imageCacheKey(att.cid, att.path, att.size);
     getImageBlobCached(key, () =>
       downloadFile({ token, cid: att.cid, path: att.path, expectedSize: att.size }),
@@ -48,6 +53,26 @@ export default function ChatAttachment({ att, token }: Props) {
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
   }, [att.cid, att.path, att.size, isImage, token]);
+
+  // 大图预览打开时：Esc 关闭、锁住页面滚动。
+  useEffect(() => {
+    if (!viewerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setViewerOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [viewerOpen]);
+
+  const closeViewer = () => {
+    setViewerOpen(false);
+    setZoomed(false);
+  };
 
   const download = async () => {
     if (!token) {
@@ -84,8 +109,16 @@ export default function ChatAttachment({ att, token }: Props) {
             className="sh-attach-img-el"
             src={url}
             alt={att.name}
-            title={att.size > 0 ? `${att.name} · ${formatBytes(att.size)}（点击查看原图）` : `${att.name}（点击查看原图）`}
-            onClick={() => window.open(url, '_blank')}
+            role="button"
+            tabIndex={0}
+            title={att.size > 0 ? `${att.name} · ${formatBytes(att.size)}（点击放大查看）` : `${att.name}（点击放大查看）`}
+            onClick={() => setViewerOpen(true)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                setViewerOpen(true);
+              }
+            }}
           />
         )}
         <div className="sh-attach-foot">
@@ -95,6 +128,56 @@ export default function ChatAttachment({ att, token }: Props) {
           <span className="sh-attach-size">{att.size > 0 ? formatBytes(att.size) : ''}</span>
           {dlButton}
         </div>
+        {viewerOpen &&
+          url &&
+          createPortal(
+            <div
+              className="sh-img-viewer"
+              role="dialog"
+              aria-modal="true"
+              aria-label={`查看图片：${att.name}`}
+              onClick={closeViewer}
+            >
+              <div className="sh-img-viewer-bar" onClick={(e) => e.stopPropagation()}>
+                <span className="sh-img-viewer-name" title={att.name}>
+                  {att.name}
+                </span>
+                {att.size > 0 && <span className="sh-img-viewer-size">{formatBytes(att.size)}</span>}
+                <span className="sh-img-viewer-tip">
+                  点击图片{zoomed ? '还原' : '查看原图'} · 点击空白处或按 Esc 关闭
+                </span>
+                <button
+                  type="button"
+                  className="sh-img-viewer-btn"
+                  onClick={() => void download()}
+                >
+                  <IconDownload size="small" />
+                  下载
+                </button>
+                <button
+                  type="button"
+                  className="sh-img-viewer-close"
+                  aria-label="关闭预览"
+                  onClick={closeViewer}
+                >
+                  <IconClose />
+                </button>
+              </div>
+              <div className={`sh-img-viewer-stage${zoomed ? ' is-zoomed' : ''}`}>
+                <img
+                  className="sh-img-viewer-img"
+                  src={url}
+                  alt={att.name}
+                  title={zoomed ? '点击还原为适应窗口' : '点击查看原图大小'}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setZoomed((z) => !z);
+                  }}
+                />
+              </div>
+            </div>,
+            document.body,
+          )}
       </div>
     );
   }

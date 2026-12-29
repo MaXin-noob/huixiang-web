@@ -9,7 +9,9 @@ pnpm install
 pnpm dev             # http://localhost:5173，/ws 反代到 127.0.0.1:8080
 ```
 
-先起网关（见 [huixiang-gateway](https://github.com/MaXin-noob/huixiang-gateway) 的 README），再起前端。反代后是同源请求，网关的 Origin 校验按主机名判断，`localhost` 开发照常通过。
+本地先启动网关，再启动 Vite。开发模式未指定 `VITE_GATEWAY_ORIGIN` 时，`vite.config.ts` 将 `/ws`、`/auth`、`/files`、`/server-banner`、`/avatar`、`/account` 代理至 127.0.0.1:8080。当前代理表不含 `/rtc` 和 `/server/`，联调直播或服务器设置时需补齐代理，或指定允许当前来源的网关。
+
+`gatewayOrigin.ts` 在生产构建未指定网关时回退到 `https://ts.server.xinmouren.cn`。可通过 `VITE_DIRECT_SERVER` 配置登录后直连的服务器。分享链接优先，普通登录则在身份就绪后自动尝试一次。
 
 ```bash
 pnpm run build       # tsc 类型检查 + 打包到 dist/
@@ -27,7 +29,10 @@ src/
   notify.ts                桌面通知：权限申请与弹通知（Notification API）
   files.ts                 文件字节：HTTP 下载/上传（列表命令仍走 gateway.ts）
   chatHistory.ts           频道聊天历史：IndexedDB，300 条 / 90 天
-  stream.ts                屏幕 / 摄像头串流（画面是 WebRTC，不经网关）
+  stream.ts                WebRTC 点对点共享和网页直播，按网关返回的 provider 选择服务
+  weblive.ts / volcrtc.ts  直播令牌、状态上报与火山引擎 RTC 适配
+  clientSettings.ts        Windows 桌面设置接口
+  audio/devices.ts         音频设备选择
   talking.ts               谁在说话：按语音帧的实际音量判读（静音帧不算）
   presence.ts              成员进出提示：对比前后两帧快照里我所在频道的成员
   ui.ts                    头像来源逐级回退、首字母、稳定配色
@@ -84,7 +89,7 @@ src/
 - 选择存在 `huixiang.micMode`。自动模式要一直听，所以 worklet 不会静音，只是不编码。
 - 头像点亮的门槛是另一个常量 `TALK_LEVEL = 0.045`，只管显示，跟发不发无关。
 
-> 说明：三档切换的界面入口在服务器页「设置 → 说话方式」里（`ServerHome` 的 Radio 组，`onMicMode` / `onPttHold` 由 `App.tsx` 提供），默认「自动」档；按住说话可用空格键或左栏底部麦克风按钮。
+> 可在服务器设置界面选择说话方式。`App.tsx` 提供 `onMicMode` 和 `onPttHold` 回调。
 
 ## 浏览器要求
 
@@ -99,7 +104,8 @@ src/
 
 | 键 | 存什么 |
 |---|---|
-| `huixiang.identity` | TS 身份导出串。**不清它，服务器上的权限和组才会保留** |
+| `huixiang.identity` / `huixiang.identity.guest` | 常规与游客连接分别使用的本地身份，清除后可能失去原身份对应的权限 |
+| `huixiang.accountLogin` | 勾选「记住密码」后保存的邮箱和密码，使用可逆 Base64 编码 |
 | `huixiang.token` | 访问口令（仅当网关要求时） |
 | `huixiang.nickname` | 上次用的昵称 |
 | `huixiang.recent` | 最近连过的地址，最多 8 条 |
@@ -109,7 +115,7 @@ src/
 | `huixiang.notify` | 桌面消息通知开关（`1` 开 / `0` 关；真正的权限在浏览器站点设置里） |
 | `huixiang.liveNotify` | 开播时是否在频道发一条带观看链接的直播提示（`0` 关，未设置按开处理） |
 
-myTeamSpeak 的邮箱、密码、会话令牌、书签密钥和云书签内容**都不进 localStorage**：登录会话只保存在网关内存里。浏览器只留一枚 `huixiang_account` 的 `HttpOnly` cookie（随机 id，JS 读不到），用于自动恢复登录；默认 30 天后过期，退出登录会立即清掉。
+「记住密码」和「记住登录」相互独立。`ConnectPage.tsx` 在登录成功后按勾选状态保存凭据，取消勾选即删除本地记录。`account.ts` 使用 HttpOnly Cookie 恢复网关会话。第三方绑定还会在网关数据库中保留加密的登录快照。详见[隐私说明](PRIVACY.md)。
 
 ## 测试脚本
 
@@ -133,13 +139,13 @@ FAKE_MIC=1 node test/shot.mjs http://127.0.0.1:8080/ shot.png 3000 "..."
 
 ## 账号与头像
 
-连接页顶部是 myTeamSpeak 账号卡片，下面仍是原来的游客连接表单——不登录也能填地址进。
+连接页默认显示 myTeamSpeak 登录，可切换到游客页签。普通登录成功后进入工作区，可选择云书签或手动填写地址。游客进服会退出当前账号会话。
 
 - 登录后显示账号昵称、邮箱和头像，并拉取云书签和好友列表；点云书签会把地址、昵称和服务器密码填进表单（密码不显示）。
 - 头像上传 / 删除在服务器页「设置 → 个人资料」里：`account.ts` 负责裁图（320×320、512 KB 内 PNG）与 `POST /account/avatar`，`ServerHome` 已接入上传 / 更换 / 删除入口，`removeAccountAvatarNow` 也由 `App.tsx` 提供。
 - 频道里成员头像优先用服务器头像（`/avatar/<avatarToken>/<id>?v=<flag>`），其次对方公开的 myTS 头像，失败退回首字母；自己登录时优先用账号头像。
 - 好友既可查看列表，也能跨服云聊天（Matrix）；登录后连接会带 myTeamSpeak 语音身份，要完全匿名先退出账号。
-- **记住登录**：密码登录成功后网关发一条 `remember` 消息，`account.ts` 把它换成 `HttpOnly` cookie（30 天）；之后打开或刷新页面会自动连上网关并恢复登录，退出登录则删掉 cookie。密码、令牌和书签密钥都不进浏览器存储。
+- **第三方登录**　网关需开启记住登录和对应提供方。登录 myTeamSpeak 后在设置中绑定或解绑 GitHub、QQ、微信。GitHub 使用 `/auth/github`，QQ、微信使用 `/auth/mapay`。`ConnectPage.tsx` 处理授权回调，提示未绑定或登录过期等结果。
 
 ## 消息通知
 
@@ -162,9 +168,9 @@ FAKE_MIC=1 node test/shot.mjs http://127.0.0.1:8080/ shot.png 3000 "..."
 
 **已接入服务器页（`ServerHome`）**：频道列表（图标、密码锁、分隔符、折叠、按频道/成员搜索、双击进入含频道密码）、频道管理（新建 / 编辑 / 删除）、频道描述与在线人数、成员列表（说话状态、离开、直播中、资料卡、单人音量）、频道文字与历史翻页、「设置」里的桌面通知与说话方式三档切换（自动 / 常开 / 按住说话）、暂离（Away）、麦克风/扬声器音量、屏幕共享（WebRTC）与观看直播、频道文件（`FilesPanel`）、好友与云聊天（`FriendsPanel`）、戳一戳（成员资料卡右上角）、离开服务器。
 
-**尚未接入界面**：移动成员到频道（目前只支持自己切换频道）、摄像头共享入口。其余见下方「尚未实现」。详见根目录 README 的「开发计划」。
+**尚未接入界面**　移动其他成员到频道、摄像头共享。
 
-**尚未实现**：身份组 / 权限面板、封禁列表 / 解封、频道描述弹窗、设为优先发言人、身份安全等级提升、复制频道、被移动 / 频道邀请的桌面通知、移动成员到频道、摄像头共享入口、流媒体中继（外部转推）等。详见根目录 README 的「开发计划」。
+**其他入口**　`SettingsPage.tsx` 管理音频设备、麦克风测试、输入处理、进服开麦偏好和账号绑定。桌面壳内还可通过 `ClientSettingsSection.tsx` 配置全局快捷键、说话浮窗和更新。
 
 > 说明：旧版 `ServerPage` 时代的私聊面板已合并进「好友」抽屉——对方在线走服务器私聊，离线走云端聊天（Matrix）。
 
