@@ -207,3 +207,72 @@ export async function unbindGithub(token: string): Promise<string | null> {
     return '解绑失败，检查网络后再试';
   }
 }
+
+// ====== 聚合登录（QQ / 微信）账号绑定 ======
+//
+// appid / appkey 只在网关服务端调用聚合登录接口；前端只发起点跳转、查询状态与解绑。
+
+export type MapayProvider = 'qq' | 'wx';
+
+export interface MapayBindingStatus {
+  bound: boolean;
+  login: string | null;
+}
+
+export interface MapayStatus {
+  bindings: Record<MapayProvider, MapayBindingStatus>;
+  rememberEnabled?: boolean;
+}
+
+function normalizeMapayBinding(raw: unknown): MapayBindingStatus {
+  const item = (raw ?? {}) as { bound?: unknown; login?: unknown };
+  return {
+    bound: item.bound === true,
+    login: typeof item.login === 'string' ? item.login : null,
+  };
+}
+
+/** 查询当前 myTS 账号的 QQ / 微信绑定状态；失败返回 null。 */
+export async function mapayStatus(token: string): Promise<MapayStatus | null> {
+  try {
+    const headers: Record<string, string> = {};
+    if (token) headers['X-File-Token'] = token;
+    const res = await fetch(gatewayUrl('/auth/mapay/status'), {
+      method: 'GET',
+      headers,
+      credentials: 'include',
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as {
+      bindings?: Record<string, unknown>;
+      rememberEnabled?: unknown;
+    };
+    return {
+      bindings: {
+        qq: normalizeMapayBinding(data.bindings?.qq),
+        wx: normalizeMapayBinding(data.bindings?.wx),
+      },
+      rememberEnabled: data.rememberEnabled !== false,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** 解绑当前 myTS 账号的指定聚合登录渠道：成功返回 null，否则返回给用户看的错误。 */
+export async function unbindMapay(token: string, type: MapayProvider): Promise<string | null> {
+  try {
+    const headers: Record<string, string> = {};
+    if (token) headers['X-File-Token'] = token;
+    const res = await fetch(gatewayUrl(`/auth/mapay/unbind?type=${encodeURIComponent(type)}`), {
+      method: 'POST',
+      headers,
+      credentials: 'include',
+    });
+    if (res.ok || res.status === 204) return null;
+    const text = (await res.text().catch(() => '')).trim();
+    return text || `解绑失败（HTTP ${res.status}）`;
+  } catch {
+    return '解绑失败，检查网络后再试';
+  }
+}
