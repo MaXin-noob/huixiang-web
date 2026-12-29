@@ -2,7 +2,8 @@
 // 说话提示冒烟：不连真服务器，也不碰真麦克风。
 //
 // 假 WebSocket 顶替网关，直接往页面里塞二进制语音帧——前端只认帧，不认服务器状态，
-// 所以这条链路（收到帧 → 头像亮 → 断流/空帧 → 熄）能在 headless 里整条跑完。
+// 所以这条链路（收到帧 → 成员行点亮 + 绿点出现 → 断流/空帧 → 实时 talking 熄灭、
+// 绿点粘滞至少 0.5s 再隐藏，粘滞期间再次说话会重新计时）能在 headless 里整条跑完。
 //
 // 用法：node talking-ui.mjs [url] [截图.png] [宽] [高]
 //   node talking-ui.mjs http://127.0.0.1:4173/ talking.png
@@ -111,6 +112,9 @@ const FAKE = `
           chunk.copyTo(b);
           chunks.push(b);
         },
+        error: (e) => {
+          window.__opusError = String(e);
+        },
       });
       enc.configure({ codec: 'opus', sampleRate: 48000, numberOfChannels: 1, bitrate: 40000 });
       const pcm = new Int16Array(960);
@@ -127,7 +131,7 @@ const FAKE = `
     };
     window.__loud = await encode(0.5);
     window.__silent = await encode(0.0005);
-  })();
+  })().catch((e) => { window.__opusError = String((e && e.stack) || e); });
 
   class FakeSocket {
     constructor(url) {
@@ -141,6 +145,7 @@ const FAKE = `
       let m;
       try { m = JSON.parse(data); } catch { return; }
       window.__sent.push(m);
+      if (m.t === 'auth') setTimeout(() => this.push({ t: 'ready' }), 5);
       if (m.t === 'connect') setTimeout(() => this.push(state), 5);
     }
     push(obj) { this.onmessage && this.onmessage({ data: JSON.stringify(obj) }); }
@@ -211,79 +216,105 @@ const check = (name, ok, detail = '') => {
 
   await evaluate('window.__opus', true);
   const opusReady = await evaluate('Boolean(window.__loud && window.__silent)');
-  check('测试用 Opus 帧已生成', opusReady === true);
+  check('测试用 Opus 帧已生成', opusReady === true, String(await evaluate('window.__opusError || ""')));
 
-  // 进服务器
+  // 切到游客登录页签，填地址和昵称，勾选同意，再进服务器
   await evaluate(`(() => {
-    const ins = [...document.querySelectorAll('input')];
+    const tabs = [...document.querySelectorAll('[role="tab"], .semi-tabs-tab')];
+    tabs.find((el) => el.textContent?.includes('游客登录'))?.click();
+  })()`);
+  await sleep(300);
+  await evaluate(`(() => {
     const type = (el, text) => {
+      if (!el) return;
       el.focus();
       document.execCommand('selectAll', false, null);
       document.execCommand('insertText', false, text);
+      el.dispatchEvent(new Event('input', { bubbles: true }));
     };
-    if (ins[0]) type(ins[0], 'test:9987');
-    if (ins[1]) type(ins[1], '昕某人');
+    type(document.querySelector('input[placeholder="别人看到的名字"]'), '昕某人');
+    type(document.querySelector('input[placeholder="请输入服务器地址"]'), 'test:9987');
+    type(document.querySelector('input[placeholder="请输入网关访问口令"]'), 'test-token');
+    const agree = document.querySelector('.login-agree input[type="checkbox"]');
+    if (agree && !agree.checked) agree.click();
   })()`);
   await sleep(300);
-  await evaluate(`[...document.querySelectorAll('button')].find(b => b.textContent.includes('进入服务器'))?.click()`);
+  await evaluate(`[...document.querySelectorAll('button')].find(b => b.textContent.includes('以游客身份进入'))?.click()`);
   await sleep(1400);
 
-  const tiles = await evaluate(`document.querySelectorAll('.member-tile').length`);
-  check('舞台上有两个成员', tiles === 2, `tile=${tiles}`);
+  const ROW = '.sh-member';
+  const LIVE_ROW = '.sh-member.talking';
+  const DOT = '.sh-member-dot:not(.sh-member-dot-idle)';
+  const count = (sel) => evaluate(`document.querySelectorAll('${sel}').length`);
 
-  const quietAtStart = await evaluate(`document.querySelectorAll('.avatar-ring.is-talking').length`);
-  check('一开始没人说话，头像不亮', quietAtStart === 0, `亮着 ${quietAtStart} 个`);
+  const rows = await count(ROW);
+  check('左栏有两个成员', rows === 2, `row=${rows}`);
 
-  // 1. 小明发 300ms 语音 → 头像亮
-  await evaluate(`(() => {
-    window.__burst = setInterval(() => window.__ws.voice(2, window.__loud), 20);
-    setTimeout(() => clearInterval(window.__burst), 300);
-  })()`);
-  await sleep(200);
-  const lit = await evaluate(`(() => {
-    const on = [...document.querySelectorAll('.member-tile.is-talking')];
-    return {
-      count: on.length,
-      names: on.map(x => x.querySelector('.tile-name')?.textContent),
-      rings: document.querySelectorAll('.avatar-ring.is-talking').length,
-      bars: document.querySelectorAll('.bars.is-live').length,
-      sub: on.map(x => x.querySelector('.tile-sub')?.textContent || '').join('|'),
-    };
-  })()`);
-  check('收到语音帧后头像亮起', lit.count === 1 && lit.names?.[0] === '小明', JSON.stringify(lit.names));
-  check('亮的是说话那个人的环', lit.rings === 1, `ring=${lit.rings}`);
-  check('同时出现跳动的电平条', lit.bars === 1, `bars=${lit.bars}`);
+  const quietAtStart = await count(LIVE_ROW);
+  const dotAtStart = await count(DOT);
+  check('一开始没人说话，成员不亮', quietAtStart === 0 && dotAtStart === 0, `talking=${quietAtStart} dot=${dotAtStart}`);
 
-  // 2. 断流 → 超过 hold（600ms）后自己熄
-  await sleep(500);
-  const stillLit = await evaluate(`document.querySelectorAll('.avatar-ring.is-talking').length`);
-  check('断流 500ms 内还亮着（不闪）', stillLit === 1, `亮着 ${stillLit} 个`);
-  await sleep(500);
-  const afterHold = await evaluate(`document.querySelectorAll('.avatar-ring.is-talking').length`);
-  check('断流超过 600ms 自动熄灯', afterHold === 0, `亮着 ${afterHold} 个`);
-
-  // 2.5 开着麦但一直在发静音帧：不算说话
+  // 0. 开着麦但一直在发静音帧：不算说话（放在任何响帧之前，避免解码器上一帧的尾音干扰）
   await evaluate(`(() => {
     window.__burst = setInterval(() => window.__ws.voice(2, window.__silent), 20);
     setTimeout(() => clearInterval(window.__burst), 800);
   })()`);
   await sleep(400);
-  const silentLit = await evaluate(`document.querySelectorAll('.avatar-ring.is-talking').length`);
-  check('静音帧不点亮头像', silentLit === 0, `亮着 ${silentLit} 个`);
+  const silentLit = await evaluate(`({ talking: document.querySelectorAll('${LIVE_ROW}').length, dots: document.querySelectorAll('${DOT}').length })`);
+  check('静音帧不点亮成员也不亮绿点', silentLit.talking === 0 && silentLit.dots === 0, JSON.stringify(silentLit));
   await sleep(500);
 
-  // 3. 空帧（明确的「说完了」）不该把头像点亮
+  // 1. 小明发语音帧 → 成员行 talking + 绿点亮起
+  await evaluate(`window.__ws.voice(2, window.__loud)`);
+  await sleep(150);
+  const lit = await evaluate(`(() => {
+    const on = [...document.querySelectorAll('${LIVE_ROW}')];
+    return {
+      count: on.length,
+      names: on.map(x => x.querySelector('.sh-member-name')?.textContent),
+      dots: document.querySelectorAll('${DOT}').length,
+    };
+  })()`);
+  check('收到语音帧后成员亮起', lit.count === 1 && lit.names?.[0] === '小明', JSON.stringify(lit.names));
+  check('绿点跟随说话亮起', lit.dots === 1, `dot=${lit.dots}`);
+
+  // 2. 空帧（明确的「说完了」）→ 实时 talking 立即熄灭，绿点粘滞至少 0.5 秒
+  await evaluate(`window.__ws.voice(2)`);
+  await sleep(80);
+  const afterStop = await evaluate(`({ talking: document.querySelectorAll('${LIVE_ROW}').length, dots: document.querySelectorAll('${DOT}').length })`);
+  check('空帧后实时 talking 立即熄灭', afterStop.talking === 0, `talking=${afterStop.talking}`);
+  check('说话结束后绿点仍粘滞显示', afterStop.dots === 1, `dot=${afterStop.dots}`);
+
+  await sleep(250);
+  const stickyMid = await count(DOT);
+  check('粘滞 300ms 时绿点仍在', stickyMid === 1, `dot=${stickyMid}`);
+
+  // 3. 粘滞期间再次说话 → 重新计时并保持显示
+  await evaluate(`window.__ws.voice(2, window.__loud)`);
+  await sleep(100);
+  const resumed = await evaluate(`({ talking: document.querySelectorAll('${LIVE_ROW}').length, dots: document.querySelectorAll('${DOT}').length })`);
+  check('粘滞期间再次说话，绿点保持显示', resumed.talking === 1 && resumed.dots === 1, JSON.stringify(resumed));
+  await evaluate(`window.__ws.voice(2)`);
+  await sleep(300);
+  const retimed = await evaluate(`({ talking: document.querySelectorAll('${LIVE_ROW}').length, dots: document.querySelectorAll('${DOT}').length })`);
+  check('重新计时后 300ms 绿点仍在', retimed.talking === 0 && retimed.dots === 1, JSON.stringify(retimed));
+  await sleep(350);
+  const hidden = await count(DOT);
+  check('粘滞超过 0.5s 后绿点隐藏', hidden === 0, `dot=${hidden}`);
+
+  // 4. 单独空帧不该把绿点点亮
   await evaluate(`window.__ws.voice(2)`);
   await sleep(120);
-  const afterStop = await evaluate(`document.querySelectorAll('.avatar-ring.is-talking').length`);
-  check('空帧不会点亮头像', afterStop === 0, `亮着 ${afterStop} 个`);
+  const emptyOnly = await count(DOT);
+  check('空帧不会点亮绿点', emptyOnly === 0, `dot=${emptyOnly}`);
 
-  // 4. 回到静默态不残留
+  // 5. 回到静默态不残留
   await sleep(400);
   const clean = await evaluate(`(() => ({
-    talking: document.querySelectorAll('.is-talking').length,
+    talking: document.querySelectorAll('.talking, .sh-member-dot:not(.sh-member-dot-idle)').length,
     errors: window.__errors,
   }))()`);
+  check('静默后无残留', clean.talking === 0, `残留=${clean.talking}`);
   check('全程没有页面报错', Array.isArray(clean.errors) && clean.errors.length === 0, JSON.stringify(clean.errors));
 
   // 截图留档：亮着的时候拍一张
