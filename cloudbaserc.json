@@ -4,8 +4,8 @@
   "app": {
     "serviceName": "huixiang-web",
     "framework": "react",
-    "installCommand": "npm install",
-    "buildCommand": "npm run build",
+    "installCommand": "npm install -g pnpm@10.12.4 && pnpm install --frozen-lockfile",
+    "buildCommand": "pnpm run build",
     "outputDir": "dist",
     "deployPath": "/huixiang-web"
   }
