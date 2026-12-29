@@ -109,6 +109,89 @@ const AI_ROLE_CONFIG = {
 const SERVER_BANNER_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
 const SERVER_BANNER_MAX_BYTES = 5 * 1024 * 1024;
 
+/** 说话绿点的粘滞时长：说话结束后，绿点至少保留这么久再隐藏。 */
+const TALKING_DOT_STICKY_MS = 500;
+
+/**
+ * 把「正在说话」的成员集合转成绿点显示集合：说话结束后粘滞 stickyMs；
+ * 粘滞期间再次说话会取消待隐藏并重新计时；不再满足显示条件（离开服务器 / 暂离）的 id 立即清理。
+ */
+function useStickySpeaking(
+  liveIds: ReadonlySet<number>,
+  eligibleIds: ReadonlySet<number>,
+  stickyMs = TALKING_DOT_STICKY_MS,
+): ReadonlySet<number> {
+  const [visible, setVisible] = useState<Set<number>>(() => new Set());
+  const prevLiveRef = useRef<ReadonlySet<number>>(new Set());
+  const timersRef = useRef<Map<number, number>>(new Map());
+
+  useEffect(() => {
+    const timers = timersRef.current;
+    const prev = prevLiveRef.current;
+
+    // 刚停止说话的人：从这一刻起算粘滞，到点再隐藏
+    for (const id of prev) {
+      if (liveIds.has(id) || !eligibleIds.has(id) || timers.has(id)) continue;
+      const timer = window.setTimeout(() => {
+        timers.delete(id);
+        setVisible((cur) => {
+          if (!cur.has(id)) return cur;
+          const next = new Set(cur);
+          next.delete(id);
+          return next;
+        });
+      }, stickyMs);
+      timers.set(id, timer);
+    }
+
+    // 正在说话的人：取消尚未到期的隐藏计时，保持显示
+    for (const id of liveIds) {
+      const timer = timers.get(id);
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+        timers.delete(id);
+      }
+    }
+
+    // 已不满足显示条件（离开服务器 / 暂离）：立即清掉计时与显示，避免 clientId 复用串状态
+    for (const [id, timer] of [...timers]) {
+      if (eligibleIds.has(id)) continue;
+      window.clearTimeout(timer);
+      timers.delete(id);
+    }
+
+    setVisible((cur) => {
+      const next = new Set(cur);
+      let changed = false;
+      for (const id of liveIds) {
+        if (!eligibleIds.has(id) || next.has(id)) continue;
+        next.add(id);
+        changed = true;
+      }
+      for (const id of [...next]) {
+        if (eligibleIds.has(id)) continue;
+        next.delete(id);
+        changed = true;
+      }
+      return changed ? next : cur;
+    });
+
+    prevLiveRef.current = new Set(liveIds);
+  }, [liveIds, eligibleIds, stickyMs]);
+
+  // 卸载时收掉所有待执行的隐藏计时
+  useEffect(() => {
+    const timers = timersRef.current;
+    return () => {
+      for (const timer of timers.values()) window.clearTimeout(timer);
+      timers.clear();
+      prevLiveRef.current = new Set();
+    };
+  }, []);
+
+  return visible;
+}
+
 /** 服务器设置接口的错误文案：兼容网关返回纯文本或 JSON `{ error }`。 */
 async function readServerSettingResponse(res: Response, fallback: string): Promise<void> {
   const raw = await res.text().catch(() => '');
@@ -560,6 +643,21 @@ export default function ServerHome(props: Props) {
   const liveInChannel = (ownChannelNode?.clients ?? []).filter(
     (m) => m.streaming || webLive.some((p) => p.from === m.id),
   );
+
+  // 说话绿点：实时 talking 仍用于成员行 talking 类名（客户端说话头像浮窗依赖它），
+  // 只有绿点显隐额外做 0.5s 粘滞，不拖慢原有语音状态展示。
+  const { liveSpeakingIds, dotEligibleIds } = useMemo(() => {
+    const live = new Set<number>();
+    const eligible = new Set<number>();
+    eachMember(state.tree, (m) => {
+      const away = m.id === state.ownId ? state.away : m.away;
+      if (away) return;
+      eligible.add(m.id);
+      if (m.talking || talkingIds.has(m.id) || (m.id === state.ownId && ownTalking)) live.add(m.id);
+    });
+    return { liveSpeakingIds: live, dotEligibleIds: eligible };
+  }, [state.tree, state.ownId, state.away, talkingIds, ownTalking]);
+  const stickySpeakingIds = useStickySpeaking(liveSpeakingIds, dotEligibleIds);
 
   const [collapsed, setCollapsed] = useState<Set<number>>(() => new Set());
   const [searchOpen, setSearchOpen] = useState(false);
@@ -1535,6 +1633,8 @@ export default function ServerHome(props: Props) {
                     const speaking =
                       !away &&
                       (m.talking || talkingIds.has(m.id) || (m.id === state.ownId && ownTalking));
+                    // 绿点在说话结束后粘滞至少 0.5s；暂离时按原有规则立即不显示
+                    const showDot = !away && (speaking || stickySpeakingIds.has(m.id));
                     // 网页直播（LiveKit）不走 TS 的 streaming 字段，得单独看网关广播的名单
                     const liveHere = m.streaming || webLive.some((p) => p.from === m.id);
                     return (
@@ -1597,8 +1697,8 @@ export default function ServerHome(props: Props) {
                         {liveHere ? (
                           // 直播中成员始终渲染一个固定宽度的绿点位（不说话时透明），
                           // 避免说话时绿点出现把「直播中」文字挤走。
-                          <span className={`sh-member-dot${speaking ? '' : ' sh-member-dot-idle'}`} />
-                        ) : speaking ? (
+                          <span className={`sh-member-dot${showDot ? '' : ' sh-member-dot-idle'}`} />
+                        ) : showDot ? (
                           <span className="sh-member-dot" />
                         ) : null}
                         {m.id === state.ownId && (
