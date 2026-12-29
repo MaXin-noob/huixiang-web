@@ -921,7 +921,7 @@ export default function ConnectPage({
                         }
                       />
                     </div>
-                    <div className="login-field">{gatewayTokenField}</div>
+                    {tokenNeeded && <div className="login-field">{gatewayTokenField}</div>}
 
                     {showOtp ? (
                       <>
