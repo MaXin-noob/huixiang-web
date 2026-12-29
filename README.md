@@ -91,8 +91,8 @@ TeamSpeak 的语音和频道体验很好，但先把官方客户端装好、配�
 ### 本地运行
 
 ```bash
-npm install
-npm run dev
+pnpm install
+pnpm dev
 ```
 
 开发前请先在本地启动回响网关；开发模式会把网关请求转交给本地网关处理。更多实现细节见 [FRONTEND.md](FRONTEND.md)。
@@ -100,8 +100,8 @@ npm run dev
 ### 构建与校验
 
 ```bash
-npm run lint
-npm run build
+pnpm run lint
+pnpm run build
 ```
 
 构建会执行 TypeScript 类型检查并输出静态文件到 `dist/`。本仓库只包含 Web 前端，自建时还需要搭配独立的回响网关；服务端部署与自建配置请参考 [huixiang-gateway](https://github.com/MaXin-noob/huixiang-gateway) 仓库的部署文档。
@@ -161,7 +161,7 @@ huixiang-web/
 提交代码前建议先：
 
 1. 阅读 [FRONTEND.md](FRONTEND.md)，了解前端结构与实现约定；
-2. 运行 `npm run lint` 与 `npm run build` 确认通过；
+2. 运行 `pnpm run lint` 与 `pnpm run build` 确认通过；
 3. 保持改动聚焦，不混入无关修改。
 
 ## 📦 相关仓库

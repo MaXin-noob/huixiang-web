@@ -5,14 +5,14 @@ React 18 + TypeScript + Vite + [Semi Design](https://semi.design)。构建产物
 ## 开发
 
 ```bash
-npm install
-npm run dev          # http://localhost:5173，/ws 反代到 127.0.0.1:8080
+pnpm install
+pnpm dev             # http://localhost:5173，/ws 反代到 127.0.0.1:8080
 ```
 
 先起网关（见 [huixiang-gateway](https://github.com/MaXin-noob/huixiang-gateway) 的 README），再起前端。反代后是同源请求，网关的 Origin 校验按主机名判断，`localhost` 开发照常通过。
 
 ```bash
-npm run build        # tsc 类型检查 + 打包到 dist/
+pnpm run build       # tsc 类型检查 + 打包到 dist/
 ```
 
 ## 结构
