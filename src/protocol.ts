@@ -106,6 +106,10 @@ export interface ServerInfo {
 export interface State {
   t: 'state';
   phase: Phase;
+  voiceUid?: string;
+  recovery?: number | null;
+  disconnect?: { reason: string; refusal?: string; retryable: boolean };
+  joinError?: string;
   error: string | null;
   address: string;
   nickname: string;

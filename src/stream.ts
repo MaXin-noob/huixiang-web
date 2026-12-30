@@ -174,6 +174,7 @@ export class StreamClient {
   private remote: MediaStream | null = null;
   private watchTo = 0;
   private starting = false;
+  private disposed = false;
   /** 网页直播（LiveKit）的房间；null 表示没在用这条链路。 */
   private lkRoom: Room | null = null;
   /** 这条链路上自己在干什么：推流、观看，或者没在用。 */
@@ -255,6 +256,10 @@ export class StreamClient {
 
   private begin(stream: MediaStream, kind: ShareKind) {
     this.starting = false;
+    if (this.disposed) {
+      stream.getTracks().forEach(track => track.stop());
+      return;
+    }
     this.local = stream;
     const withAudio = stream.getAudioTracks().length > 0;
     this.update({ sharing: kind, live: false, viewers: 0, local: stream, error: null });
@@ -286,6 +291,7 @@ export class StreamClient {
       this.update({ error: `无法获取直播令牌：${e instanceof Error ? e.message : String(e)}` });
       return;
     }
+    if (this.disposed) return;
     if (!res.ok) {
       this.starting = false;
       this.update({ error: res.error ?? '无法获取直播令牌' });
@@ -324,6 +330,10 @@ export class StreamClient {
       return;
     }
     this.starting = false;
+    if (this.disposed) {
+      stream.getTracks().forEach(track => track.stop());
+      return;
+    }
     this.local = stream;
     this.lkMode = 'publish';
     for (const t of stream.getVideoTracks()) {
@@ -343,6 +353,10 @@ export class StreamClient {
     });
     try {
       await room.connect(res.url, res.token);
+      if (this.disposed) {
+        void room.disconnect();
+        return;
+      }
       const video = stream.getVideoTracks()[0];
       if (video) {
         await room.localParticipant.publishTrack(video, {
@@ -386,6 +400,7 @@ export class StreamClient {
     }
     this.lkMode = 'publish';
     const { VolcSession } = await import('./volcrtc');
+    if (this.disposed) return;
     const volc = new VolcSession({
       onViewers: (n) => this.update({ viewers: n }),
       onPublished: () => {
@@ -451,6 +466,7 @@ export class StreamClient {
       return;
     }
     const res = await this.liveKitToken(false);
+    if (this.disposed) return;
     if (!res.ok) {
       this.failWatch(res.error ?? '无法获取直播令牌');
       return;
@@ -488,6 +504,10 @@ export class StreamClient {
     });
     try {
       await room.connect(res.url, res.token);
+      if (this.disposed) {
+        void room.disconnect();
+        return;
+      }
       for (const participant of room.remoteParticipants.values()) {
         if (participant.identity !== publisherId) continue;
         for (const publication of participant.trackPublications.values()) {
@@ -510,6 +530,7 @@ export class StreamClient {
       return;
     }
     const { VolcSession } = await import('./volcrtc');
+    if (this.disposed) return;
     const volc = new VolcSession({
       onRemoteLive: () => {
         this.clearWatchTimer();
@@ -859,6 +880,8 @@ export class StreamClient {
 
   /** 断开连接时收掉一切，别留一条僵尸 PC。 */
   reset() {
+    this.disposed = true;
+    this.clearWatchTimer();
     for (const pc of this.viewers.values()) pc.close();
     this.viewers.clear();
     if (this.watchPc) {

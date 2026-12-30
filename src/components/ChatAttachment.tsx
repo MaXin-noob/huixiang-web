@@ -1,3 +1,4 @@
+import { useTransferSignal } from '../useTransferSignal';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from '@douyinfe/semi-ui';
@@ -15,6 +16,7 @@ interface Props {
 
 /** 聊天里的一条附件：图片给缩略预览，其它文件给文件卡片，都能下载。 */
 export default function ChatAttachment({ att, token }: Props) {
+  const transferSignal = useTransferSignal(token, att.cid);
   const isImage = att.kind === 'image';
   const [url, setUrl] = useState<string | null>(null);
   const [phase, setPhase] = useState<'loading' | 'ready' | 'error'>('loading');
@@ -35,7 +37,7 @@ export default function ChatAttachment({ att, token }: Props) {
     setZoomed(false);
     const key = imageCacheKey(att.cid, att.path, att.size);
     getImageBlobCached(key, () =>
-      downloadFile({ token, cid: att.cid, path: att.path, expectedSize: att.size }),
+      downloadFile({ signal: transferSignal.current, token, cid: att.cid, path: att.path, expectedSize: att.size }),
     )
       .then((blob) => {
         if (cancelled) return;
@@ -52,7 +54,7 @@ export default function ChatAttachment({ att, token }: Props) {
       cancelled = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [att.cid, att.path, att.size, isImage, token]);
+  }, [att.cid, att.path, att.size, isImage, token, transferSignal]);
 
   // 大图预览打开时：Esc 关闭、锁住页面滚动。
   useEffect(() => {
@@ -80,7 +82,7 @@ export default function ChatAttachment({ att, token }: Props) {
       return;
     }
     try {
-      const blob = await downloadFile({ token, cid: att.cid, path: att.path, expectedSize: att.size });
+      const blob = await downloadFile({ signal: transferSignal.current, token, cid: att.cid, path: att.path, expectedSize: att.size });
       saveBlob(blob, att.name);
     } catch (e: unknown) {
       showError(e instanceof Error ? e.message : String(e));

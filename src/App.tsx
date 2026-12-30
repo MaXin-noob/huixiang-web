@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Toast } from '@douyinfe/semi-ui';
 import { showError } from './feedback';
+import './recovery.css';
+import { Recovery, mayResumeMic, type RecoveryView } from './recovery';
 import { Gateway, tokenRequired } from './gateway';
 import { GATEWAY_ORIGIN, gatewayWsUrl } from './gatewayOrigin';
 import { gatewayWakeText, runGatewayWake, withGatewayTimeout } from './gatewayWake';
@@ -271,18 +273,20 @@ export default function App() {
   // 网页直播（LiveKit）：谁在播由网关广播，随快照带全量列表兜底
   const [webLive, setWebLive] = useState<WebLivePublisher[]>([]);
 
+  const [recovery] = useState(() => new Recovery());
+  const [recoveryView, setRecoveryView] = useState<RecoveryView | null>(null);
+  const [sessionKey, setSessionKey] = useState(0);
+  const micSequence = useRef(0);
+  const manualMuted = useRef(false);
+  const intent = useRef(0);
   const gatewayRef = useRef<Gateway | null>(null);
   // 网关冷启动等待重试：gatewayWakeAttempt 显示「第 n 次」，0 表示没在重试。
   const [gatewayWakeAttempt, setGatewayWakeAttempt] = useState(0);
   const gatewayWakingRef = useRef(false);
   const gatewayWakeSeq = useRef(0);
-  // 重试时被主动关掉的失败连接：它触发的 onClose 不算断线，不要清账号/报错。
-  const gatewayQuietCloseRef = useRef<Gateway | null>(null);
   const playerRef = useRef<VoicePlayer | null>(null);
   const micRef = useRef<MicSender | null>(null);
   const streamRef = useRef<StreamClient | null>(null);
-  const lastAddress = useRef<{ address: string; nickname: string; guest?: boolean; cloudIdentityId?: string; identityOwner: string } | null>(null);
-  // 当前这条网关连接是不是游客连接：网关回推 identity 时要存到游客键，别覆盖账号身份。
   const guestConnectRef = useRef(false);
   // 最近一次连接用的凭据，用来生成「分享连接」（只在内存里，不落盘）
   const lastCreds = useRef<{ host: string; port: number; password: string; token: string }>({
@@ -318,12 +322,14 @@ export default function App() {
   // 离开页面时把连接和麦克风都收掉，别让服务端留着一条僵尸会话
   useEffect(() => {
     return () => {
+      recovery.reset();
       streamRef.current?.reset();
       micRef.current?.stop();
       playerRef.current?.close();
       gatewayRef.current?.close();
+      gatewayRef.current = null;
     };
-  }, []);
+  }, [recovery]);
 
   // 麦克风开关、说话方式、按住说话共同决定「这一刻到底发不发」
   useEffect(() => {
@@ -400,8 +406,16 @@ export default function App() {
       silent = false,
       deviceIdOverride?: string,
       processingOverride?: MicProcessingOptions,
+      since?: number,
     ): Promise<boolean> => {
+      if (recovery.active || stateRef.current?.phase !== 'connected') return false;
       if (micRef.current) return true;
+      const seq = ++micSequence.current;
+      const generation = recovery.generation;
+      const channel = stateRef.current.ownChannel;
+      const valid = () => generation === recovery.generation && seq === micSequence.current && !recovery.active &&
+        stateRef.current?.ownChannel === channel && (since === undefined ||
+          (mayResumeMic(since) && autoMicEnabledRef.current && restoreMicStateRef.current));
       // 自动恢复开麦时，只有麦克风权限已经授权才真正去开，避免页面一加载就弹权限框
       if (silent && deviceIdOverride === undefined) {
         try {
@@ -411,6 +425,7 @@ export default function App() {
           return false;
         }
       }
+      if (!valid()) return false;
       if (!micCodecAvailable()) {
         if (!silent) showError(webCodecsUnsupportedTip());
         return false;
@@ -422,13 +437,18 @@ export default function App() {
       let mic = new MicSender();
       try {
         const g = gatewayRef.current;
-        const onFrame = (opus: Uint8Array) => g?.voice(codec, opus);
-        const onLevel = (level: number) => setMicLevel(level);
+        const onFrame = (opus: Uint8Array) => {
+          if (micRef.current === mic && gatewayRef.current === g && !recovery.active && !stateRef.current?.inputMuted)
+            g?.voice(codec, opus);
+        };
+        const onLevel = (level: number) => {
+          if (micRef.current === mic) setMicLevel(level);
+        };
         try {
           await mic.start(onFrame, onLevel, deviceId, processing);
         } catch (startError) {
           // 只有「使用已保存设备」时失败才回退系统默认；显式切设备由调用方决定是否恢复旧设备。
-          if (!deviceId || deviceIdOverride !== undefined) throw startError;
+          if (!valid() || !deviceId || deviceIdOverride !== undefined) throw startError;
           mic.stop();
           mic = new MicSender();
           await mic.start(onFrame, onLevel, '', processing);
@@ -436,6 +456,10 @@ export default function App() {
           setMicDeviceId('');
           store.setMicDeviceId('');
           Toast.warning('已保存的麦克风不可用，已恢复系统默认');
+        }
+        if (!valid() || !g?.isOpen || gatewayRef.current !== g) {
+          mic.stop();
+          return false;
         }
         micRef.current = mic;
         setMicOn(true);
@@ -453,8 +477,9 @@ export default function App() {
         }
         // 记住的音量在开麦时补上，不然要再拖一次滑块才生效
         mic.setVolume(micGain);
-        mic.setMode(micMode);
-        mic.setSending(!pttMode);
+        const mode = store.micMode();
+        mic.setMode(mode);
+        mic.setSending(mode !== 'ptt');
         return true;
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
@@ -463,7 +488,7 @@ export default function App() {
         return false;
       }
     },
-    [micGain, micMode, pttMode, clientDetected],
+    [micGain, clientDetected, recovery],
   );
 
   /**
@@ -523,7 +548,6 @@ export default function App() {
         } catch (e) {
           if (gatewayRef.current === existing) gatewayRef.current = null;
           // 重试要清掉失败连接：主动 close 掉的这条，onClose 不再当断线处理。
-          gatewayQuietCloseRef.current = existing;
           try {
             existing.close();
           } catch {
@@ -535,10 +559,20 @@ export default function App() {
       let self: Gateway | null = null;
       const g = new Gateway(gatewayWsUrl(), useToken, {
         onIdentity: (v) => {
+          if (gatewayRef.current !== self) return;
+          if (recovery.options) recovery.options.identity = v;
           if (guestConnectRef.current) store.setGuestIdentity(v);
           else store.setIdentity(v);
         },
         onState: (s) => {
+          if (!self || self !== gatewayRef.current || !recovery.options || recovery.snapshot(s)) return;
+          if (s.phase === 'idle' && !s.error && !s.disconnect && !stateRef.current) return;
+          if (s.phase === 'connected') {
+            self.lastServerReply = Date.now();
+            recovery.confirm(s, self.account);
+          }
+          if (s.phase === 'idle' && recovery.lost(self.lastServerReply || Date.now(),
+            s.disconnect?.retryable ? undefined : s.error || '连接已结束，请手动重连')) return;
           // 离开服务器后网关还会补推一帧 phase=idle 的快照。若照单全收，前端会停在一个空的服务器页，
           // 得再点一次才回登录页——所以 idle 一律当作「已离开」，直接回连接页（错误照常显示）。
           if (s.phase === 'idle') {
@@ -608,7 +642,7 @@ export default function App() {
               // 仅当「允许自动开麦」与「进服时恢复上次开麦状态」都开启，才按上次状态静默恢复；
               // 手动点麦克风走 toggleInput → startMic(false)，不受这两个开关影响。
               if (
-                autoMicEnabledRef.current &&
+                !manualMuted.current && autoMicEnabledRef.current &&
                 restoreMicStateRef.current &&
                 !micRef.current
               ) {
@@ -677,6 +711,7 @@ export default function App() {
         },
         onFiles: setFiles,
         onAccount: (s) => {
+          if (gatewayRef.current !== self) return;
           setAccount(s);
           // 记住的登录已经失效（过期或被别的设备撤销）：顺手删掉 cookie，别每次开页都白试一次。
           if (s.phase === 'guest' && s.error === 'MYTS_103') void forgetAccount();
@@ -740,9 +775,15 @@ export default function App() {
           }
         },
         onClose: (code) => {
-          // 重试期间被我们主动关掉的失败连接：onClose 是清理副作用，不是断线，别清账号/报错。
-          if (self !== null && gatewayQuietCloseRef.current === self) {
-            gatewayQuietCloseRef.current = null;
+          if (!self || self !== gatewayRef.current) return;
+          gatewayRef.current = null;
+          if (recovery.lost(self.lastReply, code === 1008 ? '网关访问口令不正确' : undefined)) {
+            setAccount(guestAccount());
+            setBookmarks(emptyBookmarks());
+            setFriends(emptyContacts());
+            setCloud(emptyCloud());
+            setCloudChat(null);
+            setCloudNotice(null);
             return;
           }
           // 网关冷启动重试期间的失败连接，由 openGatewayWithWake 继续处理，不按断线报错。
@@ -777,13 +818,13 @@ export default function App() {
         },
       });
       self = g;
+      g.blocked = recovery.active;
       gatewayRef.current = g;
       try {
         await waitOpen(g);
         return g;
       } catch (e) {
         if (gatewayRef.current === g) gatewayRef.current = null;
-        gatewayQuietCloseRef.current = g;
         try {
           g.close();
         } catch {
@@ -792,7 +833,7 @@ export default function App() {
         throw e;
       }
     },
-    [talking, notifyMessage, startMic],
+    [talking, notifyMessage, startMic, recovery],
   );
 
   // 点登录 / 游客登录时给网关冷启动留窗口：open 失败或 15 秒没反应就隔 2.5 秒重开一次，
@@ -836,6 +877,11 @@ export default function App() {
   }, [tokenChecked, tokenNeeded, token, openGateway]);
 
   const disconnect = useCallback(() => {
+    intent.current++;
+    recovery.reset();
+    micSequence.current++;
+    lastCreds.current = { host: '', port: 9987, password: '', token: '' };
+    if (gatewayRef.current) gatewayRef.current.blocked = false;
     // 断开前记一笔当前的麦克风/扬声器开关，短暂退出再进来能恢复
     {
       const s = stateRef.current;
@@ -864,7 +910,7 @@ export default function App() {
     setPing({ gateway: null, server: null });
     setPingHistory([]);
     setConnecting(false);
-  }, [talking]);
+  }, [talking, recovery]);
 
   // 生成当前连接的直播深链：进服凭据 + 「看哪个频道、谁在播」，打开者自动进频道并订阅。
   const makeLiveLink = useCallback(async (channel: number, from: number): Promise<string> => {
@@ -886,13 +932,14 @@ export default function App() {
     const st = stateRef.current;
     if (!st || st.phase !== 'connected') return;
     const now = Date.now();
+    const generation = recovery.generation;
     if (active) {
       const channel = st.ownChannel;
       if (!channel || !liveNotifyOnRef.current) return;
       const prev = liveNoticeRef.current;
       if (prev && prev.channel === channel && now - prev.at < 30_000) return;
       const url = await makeLiveLink(channel, st.ownId);
-      if (!url) return;
+      if (!url || generation !== recovery.generation) return;
       liveNoticeRef.current = { channel, at: now };
       gatewayRef.current?.say(`📺 我正在网页直播，点此观看：${url}`, channel);
     } else {
@@ -902,10 +949,31 @@ export default function App() {
       gatewayRef.current?.say('📴 网页直播已结束', prev.channel);
       liveNoticeRef.current = null;
     }
-  }, [makeLiveLink]);
+  }, [makeLiveLink, recovery]);
+
+  const bindStream = useCallback((g: Gateway) => {
+    const generation = recovery.generation;
+    streamRef.current = new StreamClient({
+      send: (m) => { if (generation === recovery.generation) g.stream(m); },
+      onChange: s => { if (generation === recovery.generation) setStreamState(s); },
+      log: (m) => console.info('[stream]', m),
+      liveKitToken: (publish) => fetchLiveKitToken(stateRef.current?.fileToken ?? '', publish),
+      liveKitPublishState: (active) => {
+        if (generation !== recovery.generation) return;
+        void reportLivePublishing(stateRef.current?.fileToken ?? '', active);
+        void announceLive(active);
+      },
+    });
+  }, [announceLive, recovery]);
 
   const doConnect = useCallback(
-    async (opts: ConnectOptions, useToken: string) => {
+    async (opts: ConnectOptions, useToken: string, muted = false) => {
+      if (stateRef.current || recovery.active) disconnect();
+      else recovery.reset();
+      manualMuted.current = muted;
+      recovery.options = { ...opts };
+      const generation = recovery.generation;
+      setSessionKey(generation);
       lastCreds.current = { host: opts.host, port: opts.port, password: opts.password ?? '', token: useToken };
       guestConnectRef.current = !!opts.guest;
       setError(null);
@@ -915,27 +983,16 @@ export default function App() {
       srvPingWindow.current.reset();
       setPing({ gateway: null, server: null });
       setPingHistory([]);
-      // 记住的是「用户自己的昵称」：登录时连进来用的是账号名，退出登录后重连还要回到自定义昵称
-      const remembered = opts.nickname === store.nickname() ? opts.nickname : store.nickname() || opts.nickname;
-      lastAddress.current = { address: opts.host, nickname: remembered, guest: opts.guest,
-        cloudIdentityId: opts.cloudIdentityId, identityOwner: (account.email || account.username).trim().toLowerCase() };
       setChat([]);
       try {
         ensurePlayer();
         const g = await openGatewayWithWake(useToken);
+        if (generation !== recovery.generation) return;
         streamRef.current?.reset();
-        streamRef.current = new StreamClient({
-          send: (m) => g.stream(m),
-          onChange: setStreamState,
-          log: (m) => console.info('[stream]', m),
-          liveKitToken: (publish) => fetchLiveKitToken(stateRef.current?.fileToken ?? '', publish),
-          liveKitPublishState: (active) => {
-            void reportLivePublishing(stateRef.current?.fileToken ?? '', active);
-            void announceLive(active);
-          },
-        });
+        bindStream(g);
         g.connect(opts);
       } catch (e) {
+        if (generation !== recovery.generation) return;
         setConnecting(false);
         // 1008（网关口令不对）已由 onClose 统一报错，这里不再重复；其余（如连不上网关）补一条
         if ((e as { code?: number })?.code !== 1008) {
@@ -943,11 +1000,12 @@ export default function App() {
         }
       }
     },
-    [ensurePlayer, talking, openGatewayWithWake, account.email, account.username, announceLive],
+    [ensurePlayer, talking, openGatewayWithWake, bindStream, recovery, disconnect],
   );
 
   const connect = useCallback(
     async (opts: ConnectOptions) => {
+      const request = ++intent.current;
       if (tokenNeeded) store.setToken(token);
       // 游客登录始终用用户自己填的昵称，哪怕已登录 myTeamSpeak；账号登录在已登录时强制用账号名。
       // 只有真正用的是用户自己的昵称才写回本地，免得账号名覆盖掉 huixiang.nickname
@@ -957,6 +1015,7 @@ export default function App() {
       // 并使用与账号分开的游客身份，避免服务器把游客认成已登录账号。
       if (opts.guest) {
         await forgetAccount();
+        if (request !== intent.current) return;
         gatewayRef.current?.accountLogout();
       }
       const identity = opts.guest ? store.guestIdentity() : store.identity();
@@ -966,21 +1025,19 @@ export default function App() {
   );
 
   const reconnectSame = useCallback(() => {
-    const last = lastAddress.current;
-    if (!last) return;
-    void doConnect(
-      {
-        host: last.address,
-        port: 9987,
-        nickname: last.guest ? last.nickname : effectiveNickname(account, last.nickname),
-        password: '',
-        identity: last.guest ? store.guestIdentity() : store.identity(),
-        guest: last.guest,
-        cloudIdentityId: last.identityOwner && last.identityOwner === (account.email || account.username).trim().toLowerCase() ? last.cloudIdentityId : undefined,
-      },
-      tokenNeeded ? token : '',
-    );
-  }, [account, doConnect, token, tokenNeeded]);
+    if (!recovery.active) return;
+    if (recovery.options && recovery.legacy) {
+      const opts = recovery.options;
+      if (!opts.guest) {
+        disconnect();
+        setError('请登录原账号后手动进服');
+        return;
+      }
+      void doConnect(opts, lastCreds.current.token, true);
+      return;
+    }
+    recovery.retry(true);
+  }, [recovery, disconnect, doConnect]);
 
   // 生成分享连接：把当前连接的地址/端口/服务器密码/网关口令加密进 #join=
   const makeShareLink = useCallback(async (): Promise<string> => {
@@ -1004,7 +1061,9 @@ export default function App() {
     const m = rawHash.match(/^#(join|live)=(.+)$/);
     if (!m) return;
     const clearHash = () => window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    const request = ++intent.current;
     const payload = await decodeShare(m[2]);
+    if (request !== intent.current) return;
     if (!payload) {
       setError('分享连接无效或已损坏');
       clearHash();
@@ -1013,13 +1072,13 @@ export default function App() {
     // 已经在同一服务器里：不要重连、也不要把已登录账号踢成游客，直接切到目标频道/直播。
     const st = stateRef.current;
     const currentHost = (lastCreds.current.host || '').toLowerCase();
-    if (payload.live && st && st.phase === 'connected' && currentHost && currentHost === payload.h.toLowerCase()) {
+    if (payload.live && st && st.phase === 'connected' && currentHost && currentHost === payload.h.toLowerCase() && lastCreds.current.port === payload.p) {
       liveJoinTried.current = false;
       if (st.ownChannel === payload.live.ch) {
         void streamRef.current?.watchLiveKit(payload.live.from);
       } else {
         pendingLiveRef.current = { ch: payload.live.ch, from: payload.live.from };
-        gatewayRef.current?.join(payload.live.ch);
+        recovery.join(payload.live.ch, '');
       }
       clearHash();
       return;
@@ -1039,7 +1098,9 @@ export default function App() {
       liveJoinTried.current = false;
     }
     clearHash();
+    if (recovery.active) recovery.stop();
     await forgetAccount();
+    if (request !== intent.current) return;
     gatewayRef.current?.accountLogout();
     // 身份置空 => 交给服务器为「这一次连接」生成全新身份，天然每标签唯一，
     // 不会因为共享 localStorage 的游客身份而在多标签间触发「too many clones」。
@@ -1054,7 +1115,7 @@ export default function App() {
       },
       tokenNeeded ? payload.t ?? '' : '',
     );
-  }, [tokenNeeded, doConnect]);
+  }, [tokenNeeded, doConnect, recovery]);
 
   useEffect(() => {
     if (!tokenChecked) return;
@@ -1104,12 +1165,13 @@ export default function App() {
   );
 
   const accountLogout = useCallback(() => {
+    if (stateRef.current || recovery.active) disconnect();
     // 显式退出：网关丢掉会话，浏览器删掉 cookie，下次打开就要重新输密码。
     void forgetAccount();
     const g = gatewayRef.current;
     if (g?.isOpen) g.accountLogout();
     else setAccount(guestAccount());
-  }, []);
+  }, [disconnect, recovery]);
 
   const accountRefresh = useCallback(() => {
     gatewayRef.current?.accountRefresh();
@@ -1140,57 +1202,119 @@ export default function App() {
     else Toast.success('账号头像已删除');
   }, [account.fileToken]);
 
-  // 浏览器把页面放进往返缓存（bfcache，后退/前进时）会硬断开 WebSocket，
-  // 控制台就是那句 Page entered Back-Forward Cache。恢复后这条连接已经是死的：
-  // 界面还显示「已连接」，文字和语音却发不出去。这里在 pagehide 主动收尾，
-  // 在 pageshow（persisted）恢复时自动重连一次。
-  const hadSession = useRef(false);
+  useEffect(() => {
+    recovery.hooks = {
+      enabled: () => import.meta.env.VITE_AUTO_RECONNECT !== 'false' && localStorage.getItem('huixiang.autoReconnect') !== 'off',
+      gateway: () => gatewayRef.current,
+      open: timeout => openGateway(lastCreds.current.token, timeout),
+      drop: () => {
+        const g = gatewayRef.current;
+        gatewayRef.current = null;
+        g?.close();
+        setAccount(guestAccount());
+      },
+      render: setRecoveryView,
+      channel: (s, id) => findChannel(s.tree, id),
+      pause: () => {
+        const s = stateRef.current!;
+        const resume = !!micRef.current && !s.inputMuted;
+        micSequence.current++;
+        micRef.current?.stop();
+        micRef.current = null;
+        setMicOn(false);
+        setMicLevel(0);
+        setPttHeld(false);
+        playerRef.current?.close();
+        playerRef.current = null;
+        talking.reset();
+        presenceBaseline.current = null;
+        setPresenceNotices([]);
+        pendingLiveRef.current = null;
+        liveNoticeRef.current = null;
+        streamRef.current?.reset();
+        streamRef.current = null;
+        setStreamState(initialStreamState);
+        setWebLive([]);
+        setFiles(null);
+        setPersonDetails({});
+        setPing({ gateway: null, server: null });
+        setPingHistory([]);
+        gwPingWindow.current.reset();
+        srvPingWindow.current.reset();
+        const frozen = { ...s, inputMuted: true, fileToken: '', avatarToken: '' };
+        stateRef.current = frozen;
+        setState(frozen);
+        return resume;
+      },
+      resume: (s, since, notice) => {
+        const g = gatewayRef.current!;
+        const outputMuted = stateRef.current?.outputMuted ?? true;
+        const next = { ...s, inputMuted: true, outputMuted };
+        stateRef.current = next;
+        presenceBaseline.current = diffPresence(null, s.tree, s.ownChannel, s.ownId).baseline;
+        setState(next);
+        setWebLive(s.webLive ?? []);
+        setError(null);
+        ensurePlayer().setMuted(outputMuted);
+        bindStream(g);
+        g.setMuted(true, outputMuted);
+        if (notice) Toast.info(notice);
+        if (since !== null && autoMicEnabledRef.current && restoreMicStateRef.current) {
+          void startMic(true, undefined, undefined, since).then(ok => {
+            if (!ok && gatewayRef.current === g && !recovery.active && !micRef.current)
+              Toast.info('已重新连接，麦克风已关闭');
+          });
+        }
+      },
+    };
+  }, [recovery, bindStream, openGateway, ensurePlayer, talking, startMic]);
 
   useEffect(() => {
-    const onPageHide = () => {
-      hadSession.current = !!stateRef.current;
-      // 串流的 RTCPeerConnection 也要收掉，否则冻结期间还在推画面
-      streamRef.current?.reset();
-      micRef.current?.stop();
-      micRef.current = null;
-      gatewayRef.current?.close();
+    const wake = () => {
+      gatewayRef.current?.checkHealth();
+      recovery.tick();
+    };
+    const online = () => {
+      gatewayRef.current?.checkHealth();
+      recovery.retry();
+    };
+    const hide = (event: PageTransitionEvent) => {
+      if (!event.persisted) return;
+      const g = gatewayRef.current;
       gatewayRef.current = null;
+      g?.close();
+      recovery.lost(g?.lastReply ?? Date.now());
     };
-    const onPageShow = (e: PageTransitionEvent) => {
-      if (!e.persisted || !hadSession.current) return;
-      hadSession.current = false;
-      setMicOn(false);
-      setMicLevel(0);
-      setPttHeld(false);
-      if (lastAddress.current) {
-        Toast.info('页面从缓存恢复，正在重新连接…');
-        reconnectSame();
-      } else {
-        setState(null);
-      }
-    };
-    window.addEventListener('pagehide', onPageHide);
-    window.addEventListener('pageshow', onPageShow);
+    window.addEventListener('pagehide', hide);
+    window.addEventListener('pageshow', wake);
+    window.addEventListener('online', online);
+    window.addEventListener('storage', wake);
+    document.addEventListener('visibilitychange', wake);
     return () => {
-      window.removeEventListener('pagehide', onPageHide);
-      window.removeEventListener('pageshow', onPageShow);
+      window.removeEventListener('pagehide', hide);
+      window.removeEventListener('pageshow', wake);
+      window.removeEventListener('online', online);
+      window.removeEventListener('storage', wake);
+      document.removeEventListener('visibilitychange', wake);
     };
-  }, [reconnectSame]);
+  }, [recovery]);
 
   const joinChannel = useCallback((cid: number, password = '') => {
-    gatewayRef.current?.join(cid, password);
-  }, []);
+    recovery.join(cid, password);
+  }, [recovery]);
 
   const say = useCallback((text: string) => {
     const s = stateRef.current;
-    if (!s || !text.trim()) return;
-    gatewayRef.current?.say(text, s.ownChannel, 0);
-  }, []);
+    const g = gatewayRef.current;
+    if (!s || recovery.active || !g?.isOpen || !text.trim()) return false;
+    g.say(text, s.ownChannel, 0);
+    return true;
+  }, [recovery]);
 
   /** 服务器私聊：target 指定某个在线成员，官方客户端（TS5/TS6）收得到。 */
   const sayTo = useCallback((clientId: number, text: string) => {
     const s = stateRef.current;
-    if (!s || !text.trim() || clientId <= 0) return;
+    if (!s || !text.trim() || clientId <= 0 || gatewayRef.current?.blocked) return;
     gatewayRef.current?.say(text, s.ownChannel, clientId);
   }, []);
 
@@ -1247,12 +1371,14 @@ export default function App() {
    */
   const loadHistory = useCallback(async (cid: number, before: number) => {
     const s = stateRef.current;
-    if (!s || cid <= 0) return;
+    const generation = recovery.generation;
+    if (recovery.active || !s || cid <= 0) return;
     const server = serverKey(s.address);
     if (!server) return;
     setHistoryBusy(true);
     try {
       const page = await loadPage(server, cid, before, HISTORY_PAGE);
+      if (generation !== recovery.generation || stateRef.current?.ownChannel !== cid) return;
       const local: ChatLine[] = page.lines.map((l) => ({
         t: 'chat',
         channel: cid,
@@ -1274,17 +1400,18 @@ export default function App() {
     } finally {
       setHistoryBusy(false);
     }
-  }, []);
+  }, [recovery]);
 
   // 进频道、重连或换服务器：上一个频道的历史作废，带出这个频道的最近一屏
   const connectedChannel = state?.phase === 'connected' ? state.ownChannel : 0;
   const connectedAddress = state?.phase === 'connected' ? state.address : '';
   useEffect(() => {
+    if (recoveryView) return;
     setHistoryLines([]);
     setHistoryMore(false);
     moreRef.current = { local: false, gateway: false };
     if (connectedChannel > 0) void loadHistory(connectedChannel, 0);
-  }, [connectedChannel, connectedAddress, loadHistory]);
+  }, [connectedChannel, connectedAddress, loadHistory, recoveryView]);
 
   /** 滚到顶时往上翻一页。 */
   const loadMoreHistory = useCallback(() => {
@@ -1300,7 +1427,7 @@ export default function App() {
     const live = chat.filter(
       (l) => l.mode === 2 && (!(l.channel > 0) || l.channel === connectedChannel),
     );
-    return mergeLines(historyLines, live);
+    return mergeLines(historyLines.filter(l => l.channel === connectedChannel), live);
   }, [chat, historyLines, connectedChannel]);
 
   /** 要一层目录的文件列表；答案从 onFiles 回来。 */
@@ -1318,7 +1445,8 @@ export default function App() {
     playerRef.current?.resume();
     // 音量即静音：拖到 0 就告诉服务器「我静音了」，拉回来自动解除。
     const s = stateRef.current;
-    const wantMuted = g === 0;
+    if (recovery.active && !g) recovery.mute();
+    const wantMuted = g === 0 || !micRef.current;
     if (s && s.inputMuted !== wantMuted) {
       const st = { ...s, inputMuted: wantMuted };
       stateRef.current = st;
@@ -1326,7 +1454,7 @@ export default function App() {
       gatewayRef.current?.setMuted(wantMuted, st.outputMuted);
       store.setMutePref(wantMuted, st.outputMuted);
     }
-  }, []);
+  }, [recovery]);
 
   /** 扬声器总音量：改下行总线增益，立刻生效，并记住下次。 */
   const changeOutputGain = useCallback((v: number) => {
@@ -1521,6 +1649,7 @@ export default function App() {
   }, []);
 
   const toggleInput = useCallback(async () => {
+    if (recovery.active) return recovery.mute();
     if (micOn) {
       micRef.current?.stop();
       micRef.current = null;
@@ -1540,7 +1669,7 @@ export default function App() {
       return;
     }
     await startMic(false);
-  }, [micOn, startMic]);
+  }, [micOn, startMic, recovery]);
 
   // 桌面客户端托盘/全局快捷键发来的命令，复用页面内同一套麦克风与按住说话逻辑。
   useEffect(() => {
@@ -1554,7 +1683,7 @@ export default function App() {
       }
       if (detail.action === 'push-to-talk') {
         if (detail.pressed === true) {
-          if (pttMode && micOn) {
+          if (pttMode && micOn && micRef.current) {
             setPttHeld(true);
           } else if (!micOn) {
             Toast.info({ content: '按住说话需要先开启麦克风', duration: 3 });
@@ -1570,7 +1699,7 @@ export default function App() {
     return () => window.removeEventListener(CLIENT_COMMAND_EVENT, onClientCommand);
   }, [clientDetected, toggleInput, pttMode, micOn]);
 
-  const connected = state?.phase === 'connected';
+  const connected = !recoveryView && state?.phase === 'connected';
 
   // 自己这一侧：麦克风开着、这一刻真的在发（按住说话得按着）、电平够响。
   // 下行收不到自己的帧（服务器不回传），所以自己只能靠采集电平来亮。
@@ -1637,6 +1766,10 @@ export default function App() {
     [pokeText],
   );
 
+  const holdPtt = useCallback((held: boolean) => {
+    setPttHeld(held && !!micRef.current && !recovery.active);
+  }, [recovery]);
+
   const content = useMemo(() => {
     if (!state) {
       return (
@@ -1659,6 +1792,8 @@ export default function App() {
     }
     return (
       <ServerHome
+        key={sessionKey}
+        recovering={!!recoveryView}
         state={state}
         chat={visibleChat}
         allChat={chat}
@@ -1717,7 +1852,7 @@ export default function App() {
         onSetAwayMessage={setAwayMessage}
         onMicMode={setMicMode}
         onMicProcessingChange={changeMicProcessing}
-        onPttHold={setPttHeld}
+        onPttHold={holdPtt}
         onJoinChannel={joinChannel}
         onSay={say}
         onRename={rename}
@@ -1756,6 +1891,8 @@ export default function App() {
     );
   }, [
     state,
+    sessionKey,
+    recoveryView,
     visibleChat,
     // memo 里除了 visibleChat 还直接用了原始 chat（allChat={chat}），漏写会拿到过期列表
     chat,
@@ -1850,11 +1987,22 @@ export default function App() {
     poke,
     pokeText,
     setPokeText,
+    holdPtt,
   ]);
 
   return (
     <div className={connected ? 'app app-connected' : 'app'}>
       {content}
+      {recoveryView && (
+        <div className="recovery-notice" role="status">
+          <span>{recoveryView.message} · 显示断线前内容</span>
+          {recoveryView.mic && <button onClick={() => recovery.mute()}>保持闭麦</button>}
+          {(recoveryView.waiting || recoveryView.stopped) &&
+            <button onClick={reconnectSame}>{recoveryView.stopped ? '手动重连' : '立即重试'}</button>}
+          {!recoveryView.stopped && <button onClick={() => recovery.stop()}>取消</button>}
+          <button onClick={disconnect}>离开</button>
+        </div>
+      )}
       <PresenceToasts items={presenceNotices} />
     </div>
   );

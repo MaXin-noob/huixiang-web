@@ -1,3 +1,4 @@
+import { useTransferSignal } from '../useTransferSignal';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Input, Modal, SideSheet, Upload } from '@douyinfe/semi-ui';
 import { showError } from '../feedback';
@@ -76,12 +77,14 @@ export default function FilesPanel({ open, cid, channelName, token, listing, onL
   const [dialog, setDialog] = useState<Dialog>(null);
   const [dialogText, setDialogText] = useState('');
   const [busy, setBusy] = useState(false);
+  const transferSignal = useTransferSignal(token, cid);
   const timers = useRef<number[]>([]);
 
   // 打开面板、换目录、换频道都要重新问一次；关着的时候不问
   useEffect(() => {
-    if (open) onList(cid, path);
-  }, [open, cid, path, onList]);
+    if (open && token) onList(cid, path);
+    if (!token) setDialog(null);
+  }, [open, cid, path, onList, token]);
 
   // 换频道回到根目录，否则会停在上一个频道里根本不存在的路径
   useEffect(() => {
@@ -131,6 +134,7 @@ export default function FilesPanel({ open, cid, channelName, token, listing, onL
       ]);
       void downloadFile({
         token,
+        signal: transferSignal.current,
         cid,
         path: joinPath(path, entry.name),
         expectedSize: entry.size,
@@ -148,7 +152,7 @@ export default function FilesPanel({ open, cid, channelName, token, listing, onL
           fadeLater(id);
         });
     },
-    [token, cid, path, update, fadeLater],
+    [transferSignal, token, cid, path, update, fadeLater],
   );
 
   /** 真正上传一个文件；overwrite 为 false 撞到同名（409）时弹覆盖确认。 */
@@ -168,6 +172,7 @@ export default function FilesPanel({ open, cid, channelName, token, listing, onL
       ]);
       void uploadFile({
         token,
+        signal: transferSignal.current,
         cid,
         path: target,
         file,
@@ -193,7 +198,7 @@ export default function FilesPanel({ open, cid, channelName, token, listing, onL
           fadeLater(id);
         });
     },
-    [token, cid, path, update, fadeLater, refresh],
+    [transferSignal, token, cid, path, update, fadeLater, refresh],
   );
 
   const openMkdir = useCallback(() => {

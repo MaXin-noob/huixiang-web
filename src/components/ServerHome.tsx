@@ -89,6 +89,7 @@ import { convertShortcodes, isEmojiOnly, EMOJI_LIST } from '../emoji';
 import VolumePopover from './VolumePopover';
 import UserCard from './UserCard';
 import ChannelIcon from './ChannelIcon';
+import { useTransferSignal } from '../useTransferSignal';
 import FilesPanel from './FilesPanel';
 import FriendsPanel from './FriendsPanel';
 import ChatAttachment from './ChatAttachment';
@@ -213,6 +214,7 @@ async function readServerSettingResponse(res: Response, fallback: string): Promi
 }
 
 interface Props {
+  recovering?: boolean;
   state: State;
   chat: ChatLine[];
   chatMore: boolean;
@@ -233,7 +235,7 @@ interface Props {
   ownTalking: boolean;
   talkingIds: ReadonlySet<number>;
   onJoinChannel: (cid: number, password?: string) => void;
-  onSay: (text: string) => void;
+  onSay: (text: string) => boolean;
   /** 修改自己的服务器昵称（clientupdate client_nickname）。 */
   onRename?: (name: string) => void;
   onToggleInput: () => void;
@@ -555,6 +557,7 @@ export default function ServerHome(props: Props) {
     talkingIds,
     onJoinChannel,
     onSay,
+    recovering,
     onRename,
     onToggleInput,
     onToggleOutput,
@@ -630,7 +633,7 @@ export default function ServerHome(props: Props) {
     onBanMember,
   } = props;
 
-  const connected = state.phase === 'connected';
+  const connected = !recovering && state.phase === 'connected';
   const ownChannelNode = useMemo(() => findChannelSafe(state.tree, state.ownChannel), [state.tree, state.ownChannel]);
   // 历史记录存的是旧 clientId；重连后按稳定 UID 对齐当前成员，补全头像字段后再渲染。
   const chat = useMemo(
@@ -651,12 +654,12 @@ export default function ServerHome(props: Props) {
     const eligible = new Set<number>();
     eachMember(state.tree, (m) => {
       const away = m.id === state.ownId ? state.away : m.away;
-      if (away) return;
+      if (away || !connected) return;
       eligible.add(m.id);
       if (m.talking || talkingIds.has(m.id) || (m.id === state.ownId && ownTalking)) live.add(m.id);
     });
     return { liveSpeakingIds: live, dotEligibleIds: eligible };
-  }, [state.tree, state.ownId, state.away, talkingIds, ownTalking]);
+  }, [state.tree, state.ownId, state.away, talkingIds, ownTalking, connected]);
   const stickySpeakingIds = useStickySpeaking(liveSpeakingIds, dotEligibleIds);
 
   const [collapsed, setCollapsed] = useState<Set<number>>(() => new Set());
@@ -700,7 +703,10 @@ export default function ServerHome(props: Props) {
   const [filesOpen, setFilesOpen] = useState(false);
   const [friendsOpen, setFriendsOpen] = useState(false);
   const [eventsOpen, setEventsOpen] = useState(false);
-  const [draft, setDraft] = useState('');
+  const [drafts, setDrafts] = useState<Record<number, string>>({});
+  const draft = drafts[state.ownChannel] ?? '';
+  const setDraft = (text: string) => setDrafts(prev => ({ ...prev, [state.ownChannel]: text }));
+  const transferSignal = useTransferSignal(fileToken, state.ownChannel);
   const [attachBusy, setAttachBusy] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
   /** 移动端：频道页 / 聊天页。桌面端由 CSS 忽略，不影响双栏布局。 */
@@ -952,7 +958,7 @@ export default function ServerHome(props: Props) {
       const id = 1000 + Math.floor(Math.random() * 2_000_000_000);
       const path = `/icon_${id}`;
       const named = new File([blob], `icon_${id}.png`, { type: 'image/png' });
-      await uploadFile({ token: fileToken, cid: 0, path, file: named, overwrite: true });
+      await uploadFile({ signal: transferSignal.current, token: fileToken, cid: 0, path, file: named, overwrite: true });
       setChanForm((f) => ({ ...f, iconId: id }));
       Toast.success('频道头像已上传，保存后生效');
     } catch (e) {
@@ -1047,8 +1053,7 @@ export default function ServerHome(props: Props) {
     // 先把 `:blush:` 这类短码转成 emoji，再发送；纯空白不发送。
     const text = convertShortcodes(draft).trim();
     if (!text || !connected) return;
-    onSay(text);
-    setDraft('');
+    if (onSay(text)) setDraft('');
     setEmojiOpen(false);
   };
 
@@ -1096,7 +1101,8 @@ export default function ServerHome(props: Props) {
     const safe = uploadName.replace(/[\\/:*?"<>|]/g, '_') || 'file';
     const path = `/${stamp}-${safe}`;
     try {
-      await uploadFile({ token: fileToken, cid: state.ownChannel, path, file });
+      const signal = transferSignal.current;
+      await uploadFile({ signal, token: fileToken, cid: state.ownChannel, path, file });
       const att: ChatAttachmentInfo = {
         cid: state.ownChannel,
         path,
@@ -1112,7 +1118,7 @@ export default function ServerHome(props: Props) {
         kind === 'image'
           ? `${label} ${file.name}（${formatBytes(file.size)}）\n${encodeChannelPicture(stored, state.ownChannel)}`
           : `${label} ${file.name}（${formatBytes(file.size)}）\n${encodeAttachment(att)}`;
-      onSay(body);
+      if (!signal?.aborted) onSay(body);
     } catch (e: unknown) {
       showError(`${file.name}：${e instanceof Error ? e.message : String(e)}`);
     } finally {
@@ -1434,7 +1440,7 @@ export default function ServerHome(props: Props) {
               <div className="sh-badges">
                 <span className="sh-pill sh-pill-online">
                   <span className="sh-pill-dot" />
-                  在线 {online}
+                  {recovering ? '断线前在线' : '在线'} {online}
                   {maxClients != null ? ` / ${maxClients}` : ''}
                 </span>
                 <Popover
@@ -1631,12 +1637,12 @@ export default function ServerHome(props: Props) {
                     // 暂离（away）不算在说话，否则离开状态下说话仍会亮绿点；自己的状态以 state.away 为准。
                     const away = m.id === state.ownId ? state.away : m.away;
                     const speaking =
-                      !away &&
+                      connected && !away &&
                       (m.talking || talkingIds.has(m.id) || (m.id === state.ownId && ownTalking));
                     // 绿点在说话结束后粘滞至少 0.5s；暂离时按原有规则立即不显示
-                    const showDot = !away && (speaking || stickySpeakingIds.has(m.id));
+                    const showDot = connected && !away && (speaking || stickySpeakingIds.has(m.id));
                     // 网页直播（LiveKit）不走 TS 的 streaming 字段，得单独看网关广播的名单
-                    const liveHere = m.streaming || webLive.some((p) => p.from === m.id);
+                    const liveHere = connected && (m.streaming || webLive.some((p) => p.from === m.id));
                     return (
                     <Popover
                       key={m.id}
@@ -1766,7 +1772,7 @@ export default function ServerHome(props: Props) {
             <div className="sh-me-name">{ownMember?.nickname ?? state.nickname}</div>
             <div className="sh-me-status">
               <span className={`sh-me-dot${state.away ? ' away' : ''}`} />
-              {state.away ? '离开中' : micOn && micGain > 0 ? '在线 · 麦克风开启' : '在线 · 麦克风关闭'}
+              {recovering ? '连接已断开 · 麦克风关闭' : state.away ? '离开中' : micOn && micGain > 0 ? '在线 · 麦克风开启' : '在线 · 麦克风关闭'}
             </div>
           </div>
           <div className="sh-me-actions">
@@ -2428,8 +2434,8 @@ export default function ServerHome(props: Props) {
                   send();
                 }
               }}
-              placeholder={connected ? `给 #${channelName} 发消息…` : '连接中…'}
-              disabled={!connected}
+              placeholder={connected ? `给 #${channelName} 发消息…` : recovering ? '断线期间可继续编辑草稿…' : '连接中…'}
+              disabled={!connected && !recovering}
               rows={1}
             />
             <div className="sh-composer-tools">
@@ -2477,7 +2483,7 @@ export default function ServerHome(props: Props) {
                 onChange={(e) => onAttachmentPicked(e, 'image')}
               />
               <span className="sh-composer-spacer" />
-              <span className="sh-composer-hint">{attachBusy ? '上传中…' : 'Enter 发送 · Ctrl+V 粘贴图片'}</span>
+              <span className="sh-composer-hint">{recovering ? '仅编辑草稿' : attachBusy ? '上传中…' : 'Enter 发送 · Ctrl+V 粘贴图片'}</span>
               <Button className="sh-send-btn btn-semi" htmlType="button" onClick={send} disabled={!connected || !draft.trim()}>
                 发送
               </Button>
@@ -2820,6 +2826,7 @@ export default function ServerHome(props: Props) {
 
       {/* 好友与云聊天：右侧抽屉，复用旧 FriendsPanel；在线好友走服务器私聊，离线走 Matrix 云聊天 */}
       <FriendsPanel
+        connected={connected}
         open={friendsOpen}
         onClose={() => setFriendsOpen(false)}
         friends={friends}
