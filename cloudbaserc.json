@@ -3,9 +3,7 @@
   "envId": "mcp-d8g7q8ars1c8af365",
   "app": {
     "serviceName": "huixiang-web",
-    "framework": "react",
-    "installCommand": "npm install -g pnpm@10.12.4 && pnpm install --frozen-lockfile",
-    "buildCommand": "pnpm run build",
+    "framework": "static",
     "outputDir": "dist",
     "deployPath": "/huixiang-web"
   }

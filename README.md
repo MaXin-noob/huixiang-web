@@ -106,6 +106,12 @@ pnpm run build
 
 构建会执行 TypeScript 类型检查并输出静态文件到 `dist/`。本仓库只包含 Web 前端，自建时还需要搭配独立的回响网关；服务端部署与自建配置请参考 [huixiang-gateway](https://github.com/MaXin-noob/huixiang-gateway) 仓库的部署文档。
 
+### CloudBase 静态发布
+
+GitHub Actions 只做校验。发布前在干净、已同步的 `main` 上运行 `pnpm install --frozen-lockfile`、`pnpm run lint` 和 `pnpm run build`。任一步失败就停止，避免上传旧产物。核对 `dist/index.html` 引用的主脚本包含当前提交短号。
+
+获得发布授权后，使用已登录的 CloudBase CLI 执行 `tcb app deploy --framework static --output-dir dist --cwd <前端仓库绝对路径>`。目标环境、应用和路径由 `cloudbaserc.json` 指定，自建时请先替换为自己的配置。CLI 只上传本地 `dist/`，无需云端流水线。发布后核对线上首页引用的脚本和 Web 版本号。
+
 ## 🧱 项目结构
 
 前端使用 React 18、TypeScript、Vite 与 Semi Design，构建产物是可以直接静态托管的单页应用。回响网关与 TeamSpeak 协议实现位于独立仓库。
