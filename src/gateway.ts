@@ -87,6 +87,15 @@ export class Gateway {
   private opening: Promise<void> | null = null;
   /** 自己的往返探针：发出去的序号 → 发出时刻。 */
   private pingSent = new Map<number, number>();
+  blocked = false;
+  supportsRecovery?: boolean;
+  account?: AccountState;
+  lastReply = Date.now();
+  lastServerReply = 0;
+  private accepting = false;
+  private recoveryId?: number;
+  private checking = 0;
+  private lastTick = 0;
   private pingSeq = 0;
   private pingTimer: number | null = null;
 
@@ -115,6 +124,7 @@ export class Gateway {
       let settled = false;
 
       ws.onopen = () => {
+        if (this.ws !== ws) return;
         this.handlers.onOpen?.();
         if (this.token) {
           ws.send(JSON.stringify({ t: 'auth', token: this.token }));
@@ -130,7 +140,9 @@ export class Gateway {
       };
 
       ws.onmessage = (e) => {
+        if (ws !== this.ws) return;
         if (typeof e.data !== 'string') {
+          if (this.blocked) return;
           const b = new Uint8Array(e.data as ArrayBuffer);
           // 正好 4 字节 = 空帧 = 这个人说完话了，也要往上传，不然说话提示只能等超时熄
           if (b.length >= 4 && b[0] === 2) {
@@ -145,6 +157,9 @@ export class Gateway {
         } catch {
           return;
         }
+        this.lastReply = Date.now();
+        this.checking = 0;
+        if (this.blocked && !['ready', 'account', 'state', 'pong', 'remember', 'identity', 'bookmarks', 'contacts'].includes(String(m.t))) return;
         switch (m.t) {
           case 'ready':
             this.ready = true;
@@ -157,6 +172,7 @@ export class Gateway {
             this.startPing();
             break;
           case 'pong': {
+            this.supportsRecovery = m.recovery === true;
             const sentAt = this.pingSent.get(Number(m.v));
             if (sentAt != null) {
               this.pingSent.delete(Number(m.v));
@@ -165,12 +181,15 @@ export class Gateway {
             break;
           }
           case 'serverPing':
+            this.lastServerReply = Date.now();
             if (typeof m.v === 'number') this.handlers.onServerPing?.(m.v);
             break;
           case 'identity':
+            if (!this.accepting) break;
             this.handlers.onIdentity?.(String(m.v ?? ''));
             break;
           case 'state':
+            if (!this.accepting || (m.recovery ?? undefined) !== this.recoveryId) break;
             this.handlers.onState?.(m as unknown as State);
             break;
           case 'chat':
@@ -183,6 +202,7 @@ export class Gateway {
             this.handlers.onFiles?.(m as unknown as FilesMessage);
             break;
           case 'account':
+            this.account = m as unknown as AccountState;
             this.handlers.onAccount?.(m as unknown as AccountState);
             break;
           case 'remember':
@@ -269,10 +289,25 @@ export class Gateway {
   }
 
   /** 每秒探一次浏览器 ↔ 网关的往返；只有连上之后才探，免得占着队列。 */
+  checkHealth() {
+    const now = Date.now();
+    if (document.hidden || now - this.lastTick > 2500 || now < this.lastTick) this.checking = 0;
+    this.lastTick = now;
+    if (!this.ready || !this.accepting || document.hidden || this.blocked || now - this.lastReply < 10000) return;
+    if (!this.checking) {
+      this.checking = now;
+      this.send({ t: 'ping', v: ++this.pingSeq });
+    } else if (now - this.checking >= 3000) {
+      this.close();
+      this.handlers.onClose?.(1006, '');
+    }
+  }
+
   private startPing() {
     if (this.pingTimer != null) return;
     const probe = () => {
       if (!this.ready) return;
+      this.checkHealth();
       const id = ++this.pingSeq;
       this.pingSent.set(id, performance.now());
       // 丢了的探针别一直留着
@@ -294,6 +329,9 @@ export class Gateway {
   }
 
   private send(msg: unknown) {
+    const command = msg as { t: string; recovery?: number };
+    if (this.blocked && !['ping', 'leave', 'account'].includes(command.t) && !command.recovery) return;
+    if (this.ws && this.ws.readyState > WebSocket.OPEN) return;
     const text = JSON.stringify(msg);
     if (!this.ws) return;
     if (!this.ready) {
@@ -303,16 +341,20 @@ export class Gateway {
     this.ws.send(text);
   }
 
-  connect(opts: ConnectOptions) {
-    this.send({ t: 'connect', ...opts, identity: opts.identity ?? undefined });
+  connect(opts: ConnectOptions, recovery?: number, expectedUid?: string) {
+    this.accepting = true;
+    this.recoveryId = recovery;
+    this.lastServerReply = 0;
+    this.send({ t: 'connect', recovery, expectedUid, ...opts, identity: opts.identity ?? undefined });
   }
 
   leave() {
+    this.accepting = false;
     this.send({ t: 'leave' });
   }
 
-  join(cid: number, password = '') {
-    this.send({ t: 'join', cid, password });
+  join(cid: number, password = '', recovery?: number) {
+    this.send({ t: 'join', cid, password, recovery });
   }
 
   say(text: string, channel: number, client = 0) {
@@ -434,7 +476,7 @@ export class Gateway {
 
   /** 一帧 Opus（960 采样 / 20ms）。空数组表示停止说话。 */
   voice(codec: number, opus: Uint8Array) {
-    if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
+    if (this.blocked || !this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     const frame = new Uint8Array(2 + opus.length);
     frame[0] = 1;
     frame[1] = codec;

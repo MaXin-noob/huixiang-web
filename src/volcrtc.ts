@@ -133,6 +133,7 @@ export class VolcSession {
       roomProfileType: RoomProfileType.communication,
     });
 
+    if (this.disposed) return;
     await engine.setScreenEncoderConfig({
       width: preset.width,
       height: preset.height,
@@ -141,7 +142,12 @@ export class VolcSession {
       contentHint: 'detail',
     });
     if (this.container) this.attachContainer(this.container);
+    if (this.disposed) return;
     await engine.startScreenCapture({ enableAudio: true });
+    if (this.disposed) {
+      await engine.stopScreenCapture().catch(() => undefined);
+      return;
+    }
     await engine.publishScreen(MediaType.AUDIO_AND_VIDEO);
     if (this.disposed) {
       await this.stop();

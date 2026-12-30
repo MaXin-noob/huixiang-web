@@ -156,7 +156,10 @@ export function uploadFile(opts: UploadOptions): Promise<void> {
     };
     xhr.onerror = () => reject(new Error('上传中断：网络错误') as FileOpError);
     xhr.onabort = () => reject(new Error('已取消') as FileOpError);
-    opts.signal?.addEventListener('abort', () => xhr.abort());
+    opts.signal?.throwIfAborted();
+    const abort = () => xhr.abort();
+    opts.signal?.addEventListener('abort', abort);
+    xhr.onloadend = () => opts.signal?.removeEventListener('abort', abort);
     xhr.send(opts.file);
   });
 }

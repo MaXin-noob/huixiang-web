@@ -1,0 +1,26 @@
+.recovery-notice {
+  position: fixed;
+  z-index: 2000;
+  inset: 12px 12px auto;
+  margin: auto;
+  width: fit-content;
+  max-width: calc(100% - 24px);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  background: #242834;
+  color: #fff;
+  box-shadow: 0 4px 18px #0003;
+  border-radius: 12px;
+  font-size: 14px;
+}
+.recovery-notice button {
+  padding: 5px 10px;
+  border: 0;
+  border-radius: 6px;
+  background: #e3eaff;
+  color: #173166;
+  cursor: pointer;
+}

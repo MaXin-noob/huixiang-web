@@ -15,6 +15,7 @@ import { gatewayUrl } from '../gatewayOrigin';
 import './friends-wechat.css';
 
 interface Props {
+  connected: boolean;
   open: boolean;
   onClose: () => void;
   friends: ContactsMessage;
@@ -77,10 +78,12 @@ function clock(ms: number): string {
 
 /** 微信风格的底部输入区：工具栏图标 + 多行输入 + 发送按钮。 */
 function Composer({
+  connected,
   value,
   onChange,
   onSend,
 }: {
+  connected: boolean;
   value: string;
   onChange: (v: string) => void;
   onSend: () => void;
@@ -102,7 +105,7 @@ function Composer({
           }}
           placeholder="发消息…"
         />
-        <Button htmlType="button" className="wx-send btn-semi" onClick={onSend} disabled={!value.trim()}>
+        <Button htmlType="button" className="wx-send btn-semi" onClick={onSend} disabled={!connected || !value.trim()}>
           发送
         </Button>
       </div>
@@ -121,6 +124,7 @@ function Composer({
  * 好友列表来自 myTS 联系人，所以入口仍要求登录 myTeamSpeak。
  */
 export default function FriendsPanel({
+  connected,
   open,
   onClose,
   friends,
@@ -211,7 +215,7 @@ export default function FriendsPanel({
 
   const submit = () => {
     const text = draft.trim();
-    if (!text) return;
+    if (!connected || !text) return;
     if (serverMode && onlineId != null) {
       onSendServer(onlineId, text);
       setDraft('');
@@ -361,7 +365,7 @@ export default function FriendsPanel({
                       );
                     })}
                   </div>
-                  <Composer value={draft} onChange={setDraft} onSend={submit} />
+                  <Composer connected={connected} value={draft} onChange={setDraft} onSend={submit} />
                 </>
               ) : viewing ? (
                 <>
@@ -396,7 +400,7 @@ export default function FriendsPanel({
                   {viewing.encrypted ? (
                     <div className="friends-locked">这是端到端加密会话，网页版暂不支持收发。</div>
                   ) : (
-                    <Composer value={draft} onChange={setDraft} onSend={submit} />
+                    <Composer connected={connected} value={draft} onChange={setDraft} onSend={submit} />
                   )}
                 </>
               ) : (
