@@ -1,5 +1,39 @@
+import { execFileSync } from 'node:child_process';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+
+// 构建时把当前 Git 提交短号注入到页面里，设置页显示的 Web 版本随每次构建自动更新，
+// 不需要手动改 package.json 的 version。
+type ProcessLike = {
+  env?: Record<string, string | undefined>;
+  cwd?: () => string;
+};
+
+function resolveBuildCommit(): string {
+  const proc = (globalThis as { process?: ProcessLike }).process;
+  const env = proc?.env ?? {};
+  const fromEnv = [
+    env.GITHUB_SHA,
+    env.CI_COMMIT_SHA,
+    env.TCB_COMMIT_SHA,
+    env.VERCEL_GIT_COMMIT_SHA,
+  ].find((value) => typeof value === 'string' && /^[0-9a-f]{7,40}$/i.test(value));
+  if (fromEnv) return fromEnv.slice(0, 7).toLowerCase();
+
+  try {
+    const sha = execFileSync('git', ['rev-parse', '--short=7', 'HEAD'], {
+      cwd: proc?.cwd?.(),
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    return /^[0-9a-f]{7,40}$/i.test(sha) ? sha.toLowerCase() : '';
+  } catch {
+    // 没有 Git 信息（例如源码压缩包构建）时不阻塞构建，页面只显示 package.json 版本。
+    return '';
+  }
+}
+
+const buildCommit = resolveBuildCommit();
 
 // 开发时前端跑 5173，网关卡跑 8080。`/ws` 反代过去而不是直连，是为了让页面和网关同源——
 // 网关的 Origin 校验按主机名判断同源，Host 头保持不变（不设 changeOrigin）才能对上。
@@ -7,6 +41,9 @@ import react from '@vitejs/plugin-react';
 const target = '127.0.0.1:8080';
 
 export default defineConfig({
+  define: {
+    __WEB_COMMIT__: JSON.stringify(buildCommit),
+  },
   plugins: [react()],
   server: {
     port: 5173,
