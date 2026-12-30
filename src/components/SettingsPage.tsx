@@ -994,7 +994,10 @@ export default function SettingsPage(props: SettingsPageProps) {
               <div className="us-version-row">
                 <div className="us-version-info">
                   <span className="us-version-label">当前 Web 版本</span>
-                  <span className="us-version-value">v{webVersion}</span>
+                  <span className="us-version-value">
+                    v{webVersion}
+                    {__WEB_COMMIT__ ? ` · ${__WEB_COMMIT__}` : ''}
+                  </span>
                 </div>
                 <Button
                   className="us-settings-check-update"
