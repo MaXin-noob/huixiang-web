@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ChangeEvent, type ReactNode, type RefObject } from 'react';
-import { Button, Input, Radio, RadioGroup, Select, Switch } from '@douyinfe/semi-ui';
+import { Button, Input, Modal, Radio, RadioGroup, Select, Switch } from '@douyinfe/semi-ui';
 import {
   IconBell,
   IconClose,
@@ -10,6 +10,7 @@ import {
   IconVersionStroked,
 } from '@douyinfe/semi-icons';
 import { version as webVersion } from '../../package.json';
+import { WEB_RELEASE_NOTES } from '../release-notes';
 import { githubStatus, mapayStatus, unbindGithub, unbindMapay, type MapayProvider, type MapayStatus } from '../account';
 import { gatewayUrl } from '../gatewayOrigin';
 import { clientPlatformLabel, getHuiXiangClient } from '../clientEnv';
@@ -154,6 +155,7 @@ export default function SettingsPage(props: SettingsPageProps) {
   } = props;
 
   const [category, setCategory] = useState<CategoryKey>('profile');
+  const [releaseNotesOpen, setReleaseNotesOpen] = useState(false);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const scrollLockUntilRef = useRef(0);
 
@@ -1041,7 +1043,7 @@ export default function SettingsPage(props: SettingsPageProps) {
               <p className="us-category-desc">查看当前 Web 与客户端版本；刷新页面可加载最新 Web 版本。</p>
             </div>
             <div className="us-section">
-              <div className="us-version-row">
+              <div className="us-web-version-row us-version-row">
                 <div className="us-version-info">
                   <span className="us-version-label">当前 Web 版本</span>
                   <span className="us-version-value">
@@ -1049,15 +1051,26 @@ export default function SettingsPage(props: SettingsPageProps) {
                     {__WEB_COMMIT__ ? ` · ${__WEB_COMMIT__}` : ''}
                   </span>
                 </div>
-                <Button
-                  className="us-settings-check-update"
-                  htmlType="button"
-                  theme="borderless"
-                  type="tertiary"
-                  onClick={() => window.location.reload()}
-                >
-                  刷新页面
-                </Button>
+                <div className="us-version-actions">
+                  <Button
+                    className="us-settings-check-update"
+                    htmlType="button"
+                    theme="borderless"
+                    type="tertiary"
+                    onClick={() => setReleaseNotesOpen(true)}
+                  >
+                    更新日志
+                  </Button>
+                  <Button
+                    className="us-settings-check-update"
+                    htmlType="button"
+                    theme="borderless"
+                    type="tertiary"
+                    onClick={() => window.location.reload()}
+                  >
+                    刷新页面
+                  </Button>
+                </div>
               </div>
               <div className="us-version-row">
                 <div className="us-version-info">
@@ -1075,6 +1088,30 @@ export default function SettingsPage(props: SettingsPageProps) {
           </section>
         </div>
       </div>
+      <Modal
+        title="更新日志"
+        visible={releaseNotesOpen}
+        onCancel={() => setReleaseNotesOpen(false)}
+        footer={null}
+        centered
+        closeOnEsc
+        width="min(480px, calc(100vw - 32px))"
+        zIndex={1100}
+      >
+        <div className="us-release-notes">
+          {WEB_RELEASE_NOTES.map((release) => (
+            <section className="us-release-note" key={release.version}>
+              <div className="us-release-note-heading">
+                <h4>v{release.version}{release.version === webVersion ? '（当前版本）' : ''}</h4>
+                <span>{release.date}</span>
+              </div>
+              <ul>
+                {release.changes.map((change) => <li key={change}>{change}</li>)}
+              </ul>
+            </section>
+          ))}
+        </div>
+      </Modal>
     </div>
   );
 }

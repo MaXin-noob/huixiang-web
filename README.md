@@ -131,7 +131,7 @@ pnpm run test:audio:assets   # 需在 build 之后运行：核对 dist 中的 WA
 
 GitHub Actions 只做校验。发布前在干净、已同步的 `main` 上运行 `pnpm install --frozen-lockfile`、`pnpm run lint` 和 `pnpm run build`。任一步失败就停止，避免上传旧产物。核对 `dist/index.html` 引用的主脚本包含当前提交短号。
 
-获得发布授权后，使用已登录的 CloudBase CLI 执行 `tcb app deploy --framework static --output-dir dist --cwd <前端仓库绝对路径>`。目标环境、应用和路径由 `cloudbaserc.json` 指定，自建时请先替换为自己的配置。CLI 只上传本地 `dist/`，无需云端流水线。发布后核对线上首页引用的脚本和 Web 版本号。
+获得发布授权后，使用已登录的 CloudBase CLI 执行 `tcb app deploy --framework static --output-dir dist --cwd <前端仓库绝对路径>`。目标环境、应用和路径由 `cloudbaserc.json` 指定，自建时请先替换为自己的配置。CLI 只上传本地 `dist/`，无需云端流水线。每次正式发布前递增 `package.json` 的 `version` 并在 `src/release-notes.ts` 首部新增对应版本的用户可见更新记录。发布后核对线上首页引用的脚本和 Web 版本号。
 
 ## 🧱 项目结构
 
