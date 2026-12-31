@@ -1,6 +1,16 @@
 // 网关协议的类型。字段和后端 WebSession / Gateway.kt 里推的一致，改一边要改另一边。
 
-import { DEFAULT_GAIN, clampGain } from './audio/gain';
+import { DEFAULT_GAIN, clampGain } from './audio/gain.ts';
+import {
+  DEFAULT_MIC_PROCESSING,
+  normalizeMicProcessing,
+  parseStoredMicProcessing,
+  serializeMicProcessing,
+  type MicProcessingOptions,
+} from './audio/mic-processing.ts';
+
+export { DEFAULT_MIC_PROCESSING, type MicProcessingOptions };
+export type { MicRuntimeStatus, NoiseMode } from './audio/mic-processing.ts';
 
 export type Phase = 'idle' | 'connecting' | 'connected';
 
@@ -441,19 +451,6 @@ export interface ConnectOptions {
 /** 说话方式。auto = 本地做人声检测（VAD），安静时不发送。 */
 export type MicMode = 'auto' | 'open' | 'ptt';
 
-/** 麦克风输入处理开关，默认全部开启（与浏览器默认行为一致）。 */
-export interface MicProcessingOptions {
-  echoCancellation: boolean;
-  noiseSuppression: boolean;
-  autoGainControl: boolean;
-}
-
-export const DEFAULT_MIC_PROCESSING: MicProcessingOptions = {
-  echoCancellation: true,
-  noiseSuppression: true,
-  autoGainControl: true,
-};
-
 /** 戳一戳自定义文案的最大长度（字符）。 */
 export const POKE_TEXT_MAX = 60;
 /** 文案为空时网关补的默认戳一戳文案；前端展示时据此判断是不是默认。 */
@@ -613,32 +610,19 @@ export const store = {
   setMicMode(v: MicMode) {
     localStorage.setItem(KEY.micMode, v);
   },
-  /** 麦克风输入处理：回声消除 / 噪声抑制 / 自动增益。缺失或损坏时回到全开。 */
+  /** 麦克风输入处理：回声消除 / 自动增益 / 降噪方式。缺失或损坏时按默认迁移。 */
   micProcessing(): MicProcessingOptions {
-    try {
-      const raw = JSON.parse(localStorage.getItem(KEY.micProcessing) ?? 'null');
-      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
-        return { ...DEFAULT_MIC_PROCESSING };
-      }
-      const obj = raw as Record<string, unknown>;
-      return {
-        echoCancellation: obj.echoCancellation !== false,
-        noiseSuppression: obj.noiseSuppression !== false,
-        autoGainControl: obj.autoGainControl !== false,
-      };
-    } catch {
-      return { ...DEFAULT_MIC_PROCESSING };
-    }
+    return parseStoredMicProcessing(localStorage.getItem(KEY.micProcessing));
   },
-  setMicProcessing(v: MicProcessingOptions) {
-    localStorage.setItem(
-      KEY.micProcessing,
-      JSON.stringify({
-        echoCancellation: Boolean(v.echoCancellation),
-        noiseSuppression: Boolean(v.noiseSuppression),
-        autoGainControl: Boolean(v.autoGainControl),
-      }),
-    );
+  /** 保存完整对象（含旧版兼容布尔值）；本地存储失败时返回 false，由调用方保留内存设置并提示。 */
+  setMicProcessing(v: MicProcessingOptions): boolean {
+    try {
+      const normalized = normalizeMicProcessing(v);
+      localStorage.setItem(KEY.micProcessing, JSON.stringify(serializeMicProcessing(normalized)));
+      return true;
+    } catch {
+      return false;
+    }
   },
   /** 是否允许自动开麦（进服/重连静默恢复的总开关）。默认开启，只有明确设为 '0' 才关闭。 */
   autoMicEnabled(): boolean {

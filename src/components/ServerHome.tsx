@@ -78,6 +78,7 @@ import {
   type Member,
   type MicMode,
   type MicProcessingOptions,
+  type MicRuntimeStatus,
   type PersonDetails,
   type ServerEvent,
   type State,
@@ -250,9 +251,12 @@ interface Props {
   /** 说话方式：自动（检测到人声才发）/ 常开 / 按住说话，默认自动。 */
   micMode?: MicMode;
   onMicMode?: (mode: MicMode) => void;
-  /** 麦克风输入处理开关（回声消除 / 噪声抑制 / 自动增益）。 */
+  /** 麦克风输入处理（回声消除 / 自动增益 / 降噪方式）。 */
   micProcessing?: MicProcessingOptions;
-  onMicProcessingChange?: (key: keyof MicProcessingOptions, enabled: boolean) => void;
+  onMicProcessingChange?: (next: MicProcessingOptions) => void;
+  micStatus?: MicRuntimeStatus;
+  rnnoiseEnabled?: boolean;
+  onMicRetry?: () => void;
   /** 是否允许自动开麦（进服/重连静默恢复的总开关）。 */
   autoMicEnabled?: boolean;
   onAutoMicEnabledChange?: (enabled: boolean) => void;
@@ -569,6 +573,9 @@ export default function ServerHome(props: Props) {
     onMicMode,
     micProcessing,
     onMicProcessingChange,
+    micStatus,
+    rnnoiseEnabled,
+    onMicRetry,
     autoMicEnabled = true,
     onAutoMicEnabledChange,
     restoreMicState = true,
@@ -856,12 +863,19 @@ export default function ServerHome(props: Props) {
 
   // 按住说话：仅在 ptt 模式下监听空格键。输入框里打空格要正常输入，故跳过可编辑元素。
   useEffect(() => {
-    if (micMode !== 'ptt') return;
+    if (micMode !== 'ptt' || settingsOpen || serverSettingsOpen) return;
     const editable = (target: EventTarget | null) => {
       const el = target as HTMLElement | null;
       if (!el) return false;
       const tag = el.tagName;
-      return tag === 'INPUT' || tag === 'TEXTAREA' || el.isContentEditable;
+      return (
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        tag === 'BUTTON' ||
+        el.isContentEditable ||
+        !!el.closest('[role="radio"],[role="switch"],[role="button"],[role="slider"],[role="checkbox"]')
+      );
     };
     const down = (e: KeyboardEvent) => {
       if (e.code !== 'Space' || e.repeat || editable(e.target)) return;
@@ -869,7 +883,8 @@ export default function ServerHome(props: Props) {
       onPttHold?.(true);
     };
     const up = (e: KeyboardEvent) => {
-      if (e.code !== 'Space' || editable(e.target)) return;
+      if (e.code !== 'Space') return;
+      // 松键永远释放，避免焦点移到可编辑控件后收不到 release。
       onPttHold?.(false);
     };
     const release = () => onPttHold?.(false);
@@ -882,7 +897,7 @@ export default function ServerHome(props: Props) {
       window.removeEventListener('blur', release);
       onPttHold?.(false);
     };
-  }, [micMode, onPttHold]);
+  }, [micMode, onPttHold, settingsOpen, serverSettingsOpen]);
 
   const toggleCollapse = (id: number) =>
     setCollapsed((prev) => {
@@ -2153,6 +2168,9 @@ export default function ServerHome(props: Props) {
           micLevel={micLevel}
           micProcessing={micProcessing}
           onMicProcessingChange={onMicProcessingChange}
+          micStatus={micStatus}
+          rnnoiseEnabled={rnnoiseEnabled}
+          onMicRetry={onMicRetry}
           autoMicEnabled={autoMicEnabled}
           onAutoMicEnabledChange={onAutoMicEnabledChange}
           restoreMicState={restoreMicState}

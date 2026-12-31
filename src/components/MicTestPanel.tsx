@@ -1,7 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Slider, Switch } from '@douyinfe/semi-ui';
 import { createAudioContext } from '../audio/context';
-import type { MicProcessingOptions } from '../protocol';
+import rnnoiseWorkletUrl from '../audio/rnnoise/rnnoise-worklet.js?url';
+import rnnoiseWasmUrl from '../audio/rnnoise/rnnoise.wasm?url';
+import { loadRnnoiseModule, rnnoiseAssetSpec } from '../audio/rnnoise/loader.ts';
+import { RNNOISE_MANIFEST } from '../audio/rnnoise/manifest.ts';
+import { createMicInput, openMicStream, type MicInputGraph } from '../audio/mic-input.ts';
+import {
+  classifyMicError,
+  describeMicErrorCode,
+  describeMicStatus,
+  errorCodeOf,
+  micError,
+  normalizeMicProcessing,
+  type MicErrorCode,
+  type MicProcessingOptions,
+  type MicRuntimeStatus,
+  type NoiseMode,
+  type NoiseReport,
+} from '../audio/mic-processing.ts';
 import './settings-page.css';
 
 /** 试听默认音量：留足余量，避免一开就把扬声器推到啸叫。 */
@@ -10,8 +27,9 @@ const DEFAULT_MONITOR_VOLUME = 0.25;
 interface MicTestGraph {
   stream: MediaStream;
   ctx: AudioContext;
-  source: MediaStreamAudioSourceNode;
+  input: MicInputGraph;
   analyser: AnalyserNode;
+  silentSink: GainNode;
   monitor: GainNode;
   raf: number | null;
 }
@@ -23,9 +41,22 @@ interface MicTestPanelProps {
   micLevel: number;
   micProcessing: MicProcessingOptions;
   micDeviceId?: string;
+  rnnoiseEnabled?: boolean;
 }
 
 function describeMicTestError(e: unknown): string {
+  const code = errorCodeOf(e);
+  if (code) {
+    if (code === 'permission-denied') {
+      return '没有麦克风权限，请在浏览器或系统设置中允许回响使用麦克风后重试';
+    }
+    if (code === 'device-missing') return '没有找到可用的麦克风';
+    if (code === 'device-busy') return '麦克风正被其他程序占用，无法开始测试';
+    if (code === 'native-ns-conflict' || code === 'native-ns-unverified') {
+      return `${describeMicErrorCode(code, 'rnnoise')}，无法安全启用试听`;
+    }
+    return `麦克风测试失败：${describeMicErrorCode(code, 'rnnoise')}`;
+  }
   const name = e instanceof DOMException ? e.name : e instanceof Error ? e.name : '';
   const msg = e instanceof Error ? e.message : '';
   if (name === 'NotAllowedError' || name === 'SecurityError') {
@@ -43,6 +74,7 @@ export default function MicTestPanel({
   micLevel,
   micProcessing,
   micDeviceId = '',
+  rnnoiseEnabled = false,
 }: MicTestPanelProps) {
   const [testOn, setTestOn] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -50,6 +82,7 @@ export default function MicTestPanel({
   const [monitorOn, setMonitorOn] = useState(false);
   const [monitorVolume, setMonitorVolume] = useState(DEFAULT_MONITOR_VOLUME);
   const [error, setError] = useState('');
+  const [status, setStatus] = useState<MicRuntimeStatus | null>(null);
   const graphRef = useRef<MicTestGraph | null>(null);
   const micOnRef = useRef(micOn);
   const monitorOnRef = useRef(false);
@@ -65,14 +98,16 @@ export default function MicTestPanel({
     if (!graph) return;
     if (graph.raf != null) cancelAnimationFrame(graph.raf);
     try {
-      graph.source.disconnect();
+      graph.input.dispose();
+      graph.input.output.disconnect();
       graph.analyser.disconnect();
       graph.monitor.disconnect();
+      graph.silentSink.disconnect();
     } catch {
       // 节点可能已经断开
     }
     graph.stream.getTracks().forEach((track) => track.stop());
-    void graph.ctx.close();
+    if (graph.ctx.state !== 'closed') void graph.ctx.close();
   }, []);
 
   const stopTest = useCallback(() => {
@@ -81,6 +116,8 @@ export default function MicTestPanel({
     setBusy(false);
     setMonitorOn(false);
     setLevel(0);
+    setStatus(null);
+    setError('');
   }, [cleanupGraph]);
 
   // 离开设置页 / 卸载时释放测试流、AudioContext、节点和动画帧。
@@ -94,18 +131,20 @@ export default function MicTestPanel({
     setBusy(false);
     setMonitorOn(false);
     setLevel(0);
+    setStatus(null);
+    setError('');
   }, [micOn, cleanupGraph]);
 
   // 输入处理或设备改变时，正在进行的测试用旧约束继续跑会误导用户，直接停掉让用户重开。
-  const processingKey = `${micProcessing.echoCancellation}|${micProcessing.noiseSuppression}|${micProcessing.autoGainControl}|${micDeviceId}`;
+  const processingKey = `${micProcessing.noiseMode}|${micProcessing.echoCancellation}|${micProcessing.autoGainControl}|${micDeviceId}|${rnnoiseEnabled}`;
   const lastProcessingKeyRef = useRef(processingKey);
   useEffect(() => {
     if (lastProcessingKeyRef.current === processingKey) return;
     lastProcessingKeyRef.current = processingKey;
-    if (!testOn) return;
+    if (!testOn && !busy) return;
     stopTest();
-    setError('输入处理或麦克风设备已更改，测试已停止，请重新开始测试。');
-  }, [processingKey, testOn, stopTest]);
+    setError('输入设置已更改，请重新开始测试。');
+  }, [processingKey, testOn, busy, stopTest]);
 
   const applyMonitor = useCallback((on: boolean) => {
     const graph = graphRef.current;
@@ -115,11 +154,12 @@ export default function MicTestPanel({
     try {
       if (on) {
         graph.monitor.gain.value = monitorVolumeRef.current;
-        graph.source.connect(graph.monitor);
+        // 监听必须来自处理后的输出，不能绕过 RNNoise 直接听原声。
+        graph.input.output.connect(graph.monitor);
         graph.monitor.connect(graph.ctx.destination);
         void graph.ctx.resume();
       } else {
-        graph.source.disconnect(graph.monitor);
+        graph.input.output.disconnect(graph.monitor);
         graph.monitor.disconnect();
       }
     } catch {
@@ -136,34 +176,206 @@ export default function MicTestPanel({
     }
     setBusy(true);
     setError('');
+    setStatus(null);
     const run = ++runRef.current;
-    let stream: MediaStream | null = null;
+    const cancelled = () => run !== runRef.current || micOnRef.current;
+    const target = normalizeMicProcessing(micProcessing);
+    const preferredMode: NoiseMode = target.noiseMode;
+    const deviceId = micDeviceId.trim();
     let ctx: AudioContext | null = null;
+    let stream: MediaStream | null = null;
+    let input: MicInputGraph | null = null;
+    const cleanupLocal = () => {
+      const localInput = input;
+      input = null;
+      if (localInput) {
+        try {
+          localInput.dispose();
+        } catch {
+          // 已释放
+        }
+      }
+      const localStream = stream;
+      stream = null;
+      if (localStream) {
+        try {
+          localStream.getTracks().forEach((track) => track.stop());
+        } catch {
+          // 轨道可能已结束
+        }
+      }
+      const localCtx = ctx;
+      ctx = null;
+      if (localCtx && localCtx.state !== 'closed') void localCtx.close();
+    };
     try {
-      const deviceId = micDeviceId.trim();
-      stream = await md.getUserMedia({
-        audio: {
-          channelCount: 1,
-          echoCancellation: micProcessing.echoCancellation,
-          noiseSuppression: micProcessing.noiseSuppression,
-          autoGainControl: micProcessing.autoGainControl,
-          ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
-        },
-      });
-      if (run !== runRef.current || micOnRef.current) {
-        stream.getTracks().forEach((track) => track.stop());
+      let mode: NoiseMode = target.noiseMode;
+      let rnnoise: { module: WebAssembly.Module; version: string } | undefined;
+      let fallbackReason: MicErrorCode | null = null;
+      let requireNativeConfirmed = false;
+      let noiseReport: NoiseReport = 'unreported';
+      const fallbackToNative = (code: MicErrorCode) => {
+        mode = 'native';
+        rnnoise = undefined;
+        fallbackReason = code;
+        requireNativeConfirmed = true;
+      };
+      if (mode === 'rnnoise') {
+        try {
+          if (
+            !rnnoiseEnabled ||
+            typeof WebAssembly === 'undefined' ||
+            typeof AudioWorkletNode === 'undefined' ||
+            window.isSecureContext === false
+          ) {
+            throw micError('unsupported', '当前环境不支持 AI 降噪');
+          }
+          const loaded = await loadRnnoiseModule(rnnoiseAssetSpec(rnnoiseWasmUrl));
+          if (
+            loaded.version !== RNNOISE_MANIFEST.version ||
+            loaded.abiVersion !== RNNOISE_MANIFEST.abiVersion ||
+            loaded.frameSize !== RNNOISE_MANIFEST.frameSize
+          ) {
+            throw micError('abi-mismatch', '降噪组件版本不匹配');
+          }
+          rnnoise = { module: loaded.module, version: loaded.version };
+        } catch (e) {
+          if (cancelled()) {
+            cleanupLocal();
+            return;
+          }
+          const code = (errorCodeOf(e) ?? classifyMicError(e, 'model')) as MicErrorCode;
+          if (code === 'cancelled') return;
+          fallbackToNative(code);
+        }
+      }
+      if (cancelled()) {
+        cleanupLocal();
         return;
       }
-      ctx = createAudioContext();
-      const source = ctx.createMediaStreamSource(stream);
-      const analyser = ctx.createAnalyser();
+      ctx =
+        mode === 'rnnoise'
+          ? createAudioContext({ sampleRate: 48000, latencyHint: 'interactive' })
+          : createAudioContext();
+      if (mode === 'rnnoise' && ctx.sampleRate !== 48000) {
+        void ctx.close();
+        ctx = createAudioContext();
+        fallbackToNative('unsupported');
+      }
+      const openAttempt = async (attemptMode: NoiseMode) => {
+        const opened = await openMicStream({
+          mode: attemptMode,
+          processing: target,
+          deviceId,
+        });
+        return opened;
+      };
+      let opened;
+      try {
+        opened = await openAttempt(mode);
+      } catch (e) {
+        if (cancelled()) {
+          cleanupLocal();
+          return;
+        }
+        const code = (errorCodeOf(e) ?? classifyMicError(e, 'device')) as MicErrorCode;
+        if (mode === 'rnnoise' && (code === 'native-ns-conflict' || code === 'native-ns-unverified')) {
+          fallbackToNative(code);
+          opened = await openAttempt('native');
+        } else {
+          throw e;
+        }
+      }
+      stream = opened.stream;
+      noiseReport = opened.noiseReport;
+      if (cancelled()) {
+        cleanupLocal();
+        return;
+      }
+      if (requireNativeConfirmed && opened.noiseReport !== 'on') {
+        throw micError('native-ns-unverified', '无法确认浏览器降噪已开启');
+      }
+      const attemptCreate = async (attemptMode: NoiseMode) => {
+        return createMicInput({
+          ctx: ctx!,
+          stream: stream!,
+          mode: attemptMode,
+          rnnoise:
+            attemptMode === 'rnnoise' && rnnoise
+              ? {
+                  module: rnnoise.module,
+                  version: rnnoise.version,
+                  workletUrl: rnnoiseWorkletUrl,
+                  sessionId: `test-${run}`,
+                }
+              : undefined,
+        });
+      };
+      try {
+        input = await attemptCreate(mode);
+      } catch (e) {
+        if (cancelled()) {
+          cleanupLocal();
+          return;
+        }
+        const code = (errorCodeOf(e) ?? classifyMicError(e, 'processor')) as MicErrorCode;
+        if (mode === 'rnnoise' && (code === 'processor-error' || code === 'abi-mismatch' || code === 'unsupported')) {
+          fallbackToNative(code);
+          // 释放 AI 输入图与旧轨道，重新核验并申请同一设备的浏览器降噪流。
+          input?.dispose();
+          input = null;
+          stream.getTracks().forEach((track) => track.stop());
+          stream = null;
+          const retryOpened = await openAttempt('native');
+          stream = retryOpened.stream;
+          noiseReport = retryOpened.noiseReport;
+          if (cancelled()) {
+            cleanupLocal();
+            return;
+          }
+          if (retryOpened.noiseReport !== 'on') {
+            throw micError('native-ns-unverified', '无法确认浏览器降噪已开启');
+          }
+          input = await attemptCreate('native');
+        } else {
+          throw e;
+        }
+      }
+      if (cancelled()) {
+        cleanupLocal();
+        return;
+      }
+      const graphInput = input;
+      const graphStream = stream;
+      const graphCtx = ctx;
+      await graphInput.arm(1);
+      if (cancelled()) {
+        cleanupLocal();
+        return;
+      }
+      const analyser = graphCtx.createAnalyser();
       analyser.fftSize = 1024;
       analyser.smoothingTimeConstant = 0.5;
-      const monitor = ctx.createGain();
+      const silentSink = graphCtx.createGain();
+      silentSink.gain.value = 0;
+      const monitor = graphCtx.createGain();
       monitor.gain.value = monitorVolumeRef.current;
-      source.connect(analyser);
-      const graph: MicTestGraph = { stream, ctx, source, analyser, monitor, raf: null };
+      graphInput.output.connect(analyser);
+      analyser.connect(silentSink);
+      silentSink.connect(graphCtx.destination);
+      const graph: MicTestGraph = {
+        stream: graphStream,
+        ctx: graphCtx,
+        input: graphInput,
+        analyser,
+        silentSink,
+        monitor,
+        raf: null,
+      };
       graphRef.current = graph;
+      input = null;
+      stream = null;
+      ctx = null;
       const data = new Float32Array(analyser.fftSize);
       let smoothed = 0;
       let lastPaint = 0;
@@ -175,7 +387,6 @@ export default function MicTestPanel({
           const value = Math.abs(data[i]);
           if (value > peak) peak = value;
         }
-        // 平滑下落、立即跟上上升，并限制在 0–1（最高 100%）。
         const clamped = Math.min(1, Math.max(0, peak));
         smoothed = Math.max(clamped, smoothed * 0.85);
         if (now - lastPaint > 50) {
@@ -185,22 +396,54 @@ export default function MicTestPanel({
         graph.raf = requestAnimationFrame(tick);
       };
       graph.raf = requestAnimationFrame(tick);
-      if (ctx.state === 'suspended') await ctx.resume();
-      if (run !== runRef.current || micOnRef.current) {
+      if (graphCtx.state === 'suspended') await graphCtx.resume();
+      if (cancelled()) {
         cleanupGraph();
         return;
       }
       if (monitorOnRef.current) applyMonitor(true);
+      const effective: NoiseMode =
+        mode === 'native' && (noiseReport === 'off' || noiseReport === 'unsupported')
+          ? 'off'
+          : mode;
+      if (fallbackReason || mode !== preferredMode) {
+        setStatus({
+          phase: 'fallback',
+          preferredMode,
+          effectiveMode: effective,
+          reason: fallbackReason,
+          surface: 'test',
+        });
+      } else {
+        const reason: MicErrorCode | null =
+          mode !== 'native'
+            ? null
+            : noiseReport === 'unreported'
+              ? 'native-ns-unverified'
+              : noiseReport === 'off' || noiseReport === 'unsupported'
+                ? 'native-ns-conflict'
+                : null;
+        setStatus({ phase: 'active', preferredMode, effectiveMode: effective, reason, surface: 'test' });
+      }
       setTestOn(true);
     } catch (e) {
-      stream?.getTracks().forEach((track) => track.stop());
-      if (ctx && !graphRef.current) void ctx.close();
       if (graphRef.current) cleanupGraph();
-      if (run === runRef.current) setError(describeMicTestError(e));
+      else cleanupLocal();
+      if (!cancelled()) {
+        const code = (errorCodeOf(e) ?? classifyMicError(e, 'device')) as MicErrorCode;
+        setError(describeMicTestError(e));
+        setStatus({
+          phase: 'failed',
+          preferredMode,
+          effectiveMode: null,
+          reason: code,
+          surface: 'test',
+        });
+      }
     } finally {
-      setBusy(false);
+      if (run === runRef.current) setBusy(false);
     }
-  }, [applyMonitor, busy, cleanupGraph, micDeviceId, micOnRef, micProcessing, testOn]);
+  }, [applyMonitor, busy, cleanupGraph, micDeviceId, micProcessing, rnnoiseEnabled, testOn]);
 
   const changeMonitorVolume = useCallback((raw: number | number[] | undefined) => {
     const value = Array.isArray(raw) ? raw[0] : raw;
@@ -225,7 +468,7 @@ export default function MicTestPanel({
     <div className="us-section">
       <h4 className="us-section-title">麦克风测试</h4>
       <p className="us-desc">
-        点击开始测试后才会请求麦克风权限；测试只在本机显示电平与试听，不会发送给其他用户。
+        点击开始测试后才会请求麦克风权限；测试只在本机显示电平与试听，不会发送给其他用户。试听听到的是与通话相同位置的处理后声音（降噪之后、通话增益与编码之前）。
         {micOn
           ? ' 当前正在语音通话开麦，已复用通话麦克风电平；为避免双开麦与回声，测试采集与试听暂不可用。'
           : ' 试听请佩戴耳机或调低音量，避免啸叫。'}
@@ -241,7 +484,7 @@ export default function MicTestPanel({
             else void startTest();
           }}
         >
-          {busy ? '正在打开麦克风…' : testOn ? '停止测试' : '开始测试'}
+          {busy ? '正在准备麦克风…' : testOn ? '停止测试' : '开始测试'}
         </Button>
         {active && (
           <span className="us-device-note" role="status">
@@ -249,6 +492,12 @@ export default function MicTestPanel({
           </span>
         )}
       </div>
+
+      {status && (
+        <div className="us-mic-status" role="status">
+          {describeMicStatus(status)}
+        </div>
+      )}
 
       <div className="us-mic-level-row">
         <div
@@ -273,7 +522,7 @@ export default function MicTestPanel({
             <div>
               <div className="us-device-label">试听</div>
               <p className="us-device-note">
-                把麦克风声音从当前扬声器播放；默认音量 25%，请避免啸叫。试听不会发送给其他人。
+                把处理后的麦克风声音从当前扬声器播放；默认音量 25%，请避免啸叫。试听不会发送给其他人。
               </p>
             </div>
             <Switch
@@ -284,23 +533,25 @@ export default function MicTestPanel({
               aria-label="试听麦克风"
             />
           </div>
-          <div className="us-mic-monitor-volume">
-            <label className="us-device-label" htmlFor="us-mic-monitor-volume">
-              试听音量
-            </label>
-            <div className="us-mic-monitor-slider">
-              <Slider
-                id="us-mic-monitor-volume"
-                min={0}
-                max={100}
-                step={5}
-                value={volumePct}
-                onChange={changeMonitorVolume}
-                aria-label="试听音量"
-              />
-              <span className="us-mic-level-pct">{volumePct}%</span>
+          {monitorOn && (
+            <div className="us-mic-monitor-volume">
+              <label className="us-device-label" htmlFor="us-mic-monitor-volume">
+                试听音量
+              </label>
+              <div className="us-mic-monitor-slider">
+                <Slider
+                  id="us-mic-monitor-volume"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={volumePct}
+                  onChange={changeMonitorVolume}
+                  aria-label="试听音量"
+                />
+                <span className="us-mic-level-pct">{volumePct}%</span>
+              </div>
             </div>
-          </div>
+          )}
         </div>
       )}
 
@@ -310,8 +561,9 @@ export default function MicTestPanel({
         </div>
       )}
       <p className="us-device-note">
-        输入处理或麦克风设备改变后，进行中的测试会自动停止，重新开始即可应用新设置。
+        输入设置或麦克风设备改变后，进行中的测试会自动停止，重新开始即可应用新设置；默认不连接可听监听。
       </p>
     </div>
   );
 }
+
