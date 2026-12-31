@@ -1,15 +1,38 @@
-// 上行语音：麦克风 → AudioWorklet 攒 20ms → WebCodecs 编成 Opus → 交给网关。
-// 编码在浏览器做，服务端一个字节都不用碰，也就没有转码延迟。
+// 上行语音：麦克风 →（可选 RNNoise Worklet）→ 输入增益 → 采集 Worklet 攒 20ms
+// → 自动说话检测 → WebCodecs 编成 Opus → 交给网关。
 
-import workletUrl from './capture-worklet.js?url';
-import { DEFAULT_GAIN, clampGain } from './gain';
-import { createAudioContext } from './context';
-import { DEFAULT_MIC_PROCESSING, type MicMode, type MicProcessingOptions } from '../protocol';
+import captureWorkletUrl from './capture-worklet.js?url';
+import rnnoiseWorkletUrl from './rnnoise/rnnoise-worklet.js?url';
+import { DEFAULT_GAIN, clampGain } from './gain.ts';
+import { createAudioContext } from './context.ts';
+import {
+  createMicInput,
+  openMicStream,
+  registerWorklet,
+  type MicInputGraph,
+} from './mic-input.ts';
+import {
+  allocateEpoch,
+  canAcceptEncoded,
+  canAcceptPcm,
+  createGateState,
+  revokeGate,
+} from './mic-gate.ts';
+import { nextEncodeTimestamp } from './mic-timing.ts';
+import { framePeakFromPcm16, frameRmsFromPcm16, updateVad, VAD_TAIL_MS, VAD_THRESHOLD } from './mic-vad.ts';
+import {
+  classifyMicError,
+  MicError,
+  micError,
+  normalizeMicProcessing,
+  type MicErrorCode,
+  type MicProcessingOptions,
+  type NoiseMode,
+  type NoiseReport,
+} from './mic-processing.ts';
+import { DEFAULT_MIC_PROCESSING, type MicMode } from '../protocol.ts';
 
-/** 自动模式的门限：一帧的 RMS 超过它就算在说话。 */
-export const VAD_THRESHOLD = 0.015;
-/** 说完之后的尾音：这段时间内还继续发，避免句子中间的字被切掉。 */
-export const VAD_TAIL_MS = 600;
+export { VAD_THRESHOLD, VAD_TAIL_MS };
 
 // WebCodecs 在 lib.dom 里已有类型声明，但运行时不一定存在（旧版 Safari、非安全上下文等），
 // 所以按「可能缺失的构造器」取用，由 micCodecAvailable() 和 start() 里的守卫兜住。
@@ -22,159 +45,417 @@ const AudioDataCtor: typeof AudioData | undefined = (
 
 export const micCodecAvailable = () => !!AudioEncoderCtor && !!AudioDataCtor;
 
+export interface MicSenderRnnoiseOptions {
+  module: WebAssembly.Module;
+  version: string;
+}
+
+export interface MicSenderOptions {
+  rnnoise?: MicSenderRnnoiseOptions;
+  onError?: (code: string, message: string) => void;
+}
+
+export interface MicStartInfo {
+  effectiveMode: NoiseMode;
+  noiseReport: NoiseReport;
+  sampleRate: number;
+}
+
+interface CaptureWaiter {
+  resolve: () => void;
+  reject: (e: Error) => void;
+  timer: ReturnType<typeof setTimeout>;
+}
+
 export class MicSender {
+  private static nextSession = 0;
+  private sessionId = 0;
   private ctx: AudioContext | null = null;
   private stream: MediaStream | null = null;
+  private graph: MicInputGraph | null = null;
   private node: AudioWorkletNode | null = null;
   private encoder: AudioEncoder | null = null;
-  private source: MediaStreamAudioSourceNode | null = null;
-  /** 采集增益：在源和工作节点之间，改的是编码前的 PCM。 */
+  private encoderToken = 0;
+  private encoderEpoch = 0;
   private input: GainNode | null = null;
   private sink: GainNode | null = null;
   private volume = DEFAULT_GAIN;
   private ts = 0;
-  private sending = true;
+  private sending = false;
   private mode: MicMode = 'auto';
+  private gate = createGateState(0);
   /** 自动模式的门现在开着没有（正在说话或还在尾音里）。 */
   private gateOpen = false;
-  /** 最后一次「够响」的时刻；负数表示还没说过话。 */
   private lastLoud = -1e9;
+  private stopped = true;
+  private failed = false;
+  private notifiedError = false;
+  private failureCode: string = 'processor-error';
+  private failureMessage = '';
+  private pendingEpoch = 0;
+  private captureWaiters = new Map<number, CaptureWaiter>();
+  private onFrame: ((opus: Uint8Array) => void) | null = null;
+  private onLevel: ((level: number) => void) | null = null;
+  private onError: ((code: string, message: string) => void) | null = null;
+  /** 当前实际建立的处理方式；未启动时为 null。 */
+  effectiveMode: NoiseMode | null = null;
 
   /**
-   * 每 20ms 一帧 Opus 交给 [onFrame]；空数组表示这一帧没有声音可发。
-   * deviceId 为空表示系统默认；给定具体设备时用 exact 约束，设备失效会报错交由调用方回退。
-   * processing 控制浏览器原生回声消除 / 噪声抑制 / 自动增益。
+   * 打开采集。初始化期间禁发：调用方安装好守卫后，通过 setMode/setSending 按当前意图激活。
+   * processing.noiseMode === 'rnnoise' 时必须传入已加载校验的 WASM 模块。
    */
   async start(
     onFrame: (opus: Uint8Array) => void,
     onLevel?: (level: number) => void,
     deviceId = '',
     processing: MicProcessingOptions = DEFAULT_MIC_PROCESSING,
-  ): Promise<void> {
+    options: MicSenderOptions = {},
+  ): Promise<MicStartInfo> {
     this.stop();
+    this.stopped = false;
+    this.failed = false;
+    this.notifiedError = false;
+    this.failureCode = 'processor-error';
+    this.failureMessage = '';
+    this.sessionId = ++MicSender.nextSession;
+    this.gate = createGateState(this.sessionId);
+    this.onFrame = onFrame;
+    this.onLevel = onLevel ?? null;
+    this.onError = options.onError ?? null;
+    this.sending = false;
+    this.volume = DEFAULT_GAIN;
+    this.effectiveMode = null;
 
-    // 调用方一般先问过 micCodecAvailable()，这里再兜一次：缺 API 时给个明确说法，
-    // 顺便把构造器收窄成非 undefined，后面闭包里也能直接用。
     const Encoder = AudioEncoderCtor;
     const AudioDataImpl = AudioDataCtor;
     if (!Encoder || !AudioDataImpl) {
-      throw new Error('当前浏览器不支持 WebCodecs 音频编码');
+      throw micError('unsupported', '当前浏览器不支持 WebCodecs 音频编码');
     }
+    const normalized = normalizeMicProcessing(processing);
+    const mode = normalized.noiseMode;
+    if (mode === 'rnnoise' && !options.rnnoise) {
+      throw micError('asset-fetch', 'RNNoise 模块尚未加载');
+    }
+    try {
+      const opened = await openMicStream({
+        mode,
+        processing: normalized,
+        deviceId,
+      });
+      if (this.stopped) {
+        opened.stream.getTracks().forEach((t) => t.stop());
+        throw micError('cancelled');
+      }
+      this.stream = opened.stream;
+      const ctx = createAudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
+      this.ctx = ctx;
+      if (ctx.sampleRate !== 48000) {
+        throw micError('unsupported', `当前音频上下文采样率 ${ctx.sampleRate}，无法提供 48 kHz`);
+      }
+      const session = this.sessionId;
+      const graph = await createMicInput({
+        ctx,
+        stream: opened.stream,
+        mode,
+        rnnoise:
+          mode === 'rnnoise' && options.rnnoise
+            ? {
+                module: options.rnnoise.module,
+                version: options.rnnoise.version,
+                workletUrl: rnnoiseWorkletUrl,
+                sessionId: String(session),
+              }
+            : undefined,
+        onProcessorError: (code, message) => this.handleProcessorError(session, code, message),
+      });
+      if (this.failed) throw micError(this.failureCode as MicErrorCode, this.failureMessage);
+      if (this.stopped) {
+        graph.dispose();
+        throw micError('cancelled');
+      }
+      this.graph = graph;
+      await registerWorklet(ctx, captureWorkletUrl);
+      if (this.failed) throw micError(this.failureCode as MicErrorCode, this.failureMessage);
+      if (this.stopped) throw micError('cancelled');
 
-    this.stream = await navigator.mediaDevices.getUserMedia({
-      audio: {
+      const input = ctx.createGain();
+      input.gain.value = this.volume;
+      this.input = input;
+      const node = new AudioWorkletNode(ctx, 'huixiang-capture', {
+        numberOfInputs: 1,
+        numberOfOutputs: 1,
+        outputChannelCount: [1],
         channelCount: 1,
-        echoCancellation: processing.echoCancellation,
-        noiseSuppression: processing.noiseSuppression,
-        autoGainControl: processing.autoGainControl,
-        ...(deviceId ? { deviceId: { exact: deviceId } } : {}),
-      },
-    });
+        channelCountMode: 'explicit',
+      });
+      this.node = node;
+      const sink = ctx.createGain();
+      sink.gain.value = 0;
+      this.sink = sink;
+      graph.output.connect(input);
+      input.connect(node);
+      node.connect(sink);
+      sink.connect(ctx.destination);
 
-    const ctx = createAudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
-    this.ctx = ctx;
-    await ctx.audioWorklet.addModule(workletUrl);
-
-    this.source = ctx.createMediaStreamSource(this.stream);
-    this.input = ctx.createGain();
-    this.input.gain.value = this.volume;
-    this.node = new AudioWorkletNode(ctx, 'huixiang-capture');
-    // worklet 只有连到 destination 才会被处理；中间垫一个 0 音量的增益，免得麦克风从扬声器放出来
-    this.sink = ctx.createGain();
-    this.sink.gain.value = 0;
-    this.source.connect(this.input);
-    this.input.connect(this.node);
-    this.node.connect(this.sink);
-    this.sink.connect(ctx.destination);
-
-    this.encoder = new Encoder({
-      output: (chunk: EncodedAudioChunk) => {
-        const bytes = new Uint8Array(chunk.byteLength);
-        chunk.copyTo(bytes);
-        onFrame(bytes);
-      },
-      error: () => {
-        // 编码器出错就静音，不要让它反复抛
-        this.sending = false;
-      },
-    });
-    this.encoder.configure({
-      codec: 'opus',
-      sampleRate: 48000,
-      numberOfChannels: 1,
-      bitrate: 40_000,
-    });
-
-    this.ts = 0;
-    this.gateOpen = this.mode !== 'auto';
-    this.lastLoud = -1e9;
-    this.node.port.onmessage = (e) => {
-      const pcm = e.data as ArrayBuffer;
-      const view = new Int16Array(pcm);
-      let peak = 0;
-      let sum = 0;
-      for (let i = 0; i < view.length; i++) {
-        const s = view[i] / 32768;
-        const a = Math.abs(s);
-        if (a > peak) peak = a;
-        sum += s * s;
-      }
-      // 自动模式：这一帧够响就刷新「最后说话时间」，尾音期内继续发。
-      if (this.mode === 'auto') {
-        const now = performance.now();
-        if (Math.sqrt(sum / (view.length || 1)) >= VAD_THRESHOLD) this.lastLoud = now;
-        this.gateOpen = now - this.lastLoud < VAD_TAIL_MS;
-      }
-      if (onLevel) onLevel(peak);
-      if (!this.transmitting) return;
-      try {
-        const data = new AudioDataImpl({
-          format: 's16',
-          sampleRate: 48000,
-          numberOfFrames: 960,
-          numberOfChannels: 1,
-          timestamp: this.ts,
-          data: pcm,
-        });
-        this.encoder?.encode(data);
-        data.close();
-        this.ts += 20_000;
-      } catch {
-        this.sending = false;
-      }
-    };
-
-    if (ctx.state === 'suspended') await ctx.resume();
-    this.setSending(true);
+      node.port.onmessage = (event) => this.onCaptureMessage(session, event.data as unknown);
+      if (ctx.state === 'suspended') await ctx.resume();
+      if (this.failed) throw micError(this.failureCode as MicErrorCode, this.failureMessage);
+      if (this.stopped) throw micError('cancelled');
+      this.effectiveMode = mode;
+      return { effectiveMode: mode, noiseReport: opened.noiseReport, sampleRate: ctx.sampleRate };
+    } catch (e) {
+      this.stop();
+      if (e instanceof MicError) throw e;
+      throw micError(classifyMicError(e, 'device'), e instanceof Error ? e.message : String(e));
+    }
   }
 
-  /** 关掉采集但不释放麦克风：按住说话松开时用这个，省掉反复申请权限的开销。 */
-  setSending(on: boolean) {
-    this.sending = on;
-    // 自动模式要一直听，不能把 worklet 也静音，否则检测不到下一句；
-    // 按住说话松手时才真的把采集停掉。
-    const listen = on || this.mode === 'auto';
-    this.node?.port.postMessage(listen ? 'unmute' : 'mute');
+  private isSession(session: number): boolean {
+    return !this.stopped && this.sessionId === session;
+  }
+
+  private handleProcessorError(session: number, code: string, message: string): void {
+    if (!this.isSession(session)) return;
+    this.fail(code, message);
+  }
+
+  private fail(code: string, message?: string): void {
+    if (this.stopped || this.failed) return;
+    this.failed = true;
+    this.failureCode =
+      code === 'encoder-error' ||
+      code === 'abi-mismatch' ||
+      code === 'unsupported' ||
+      code === 'processor-error'
+        ? code
+        : 'processor-error';
+    this.failureMessage = message ?? code;
+    this.sending = false;
+    this.gateOpen = false;
+    revokeGate(this.gate);
+    this.pendingEpoch = 0;
+    this.rejectCaptureWaiters(micError('processor-error'));
+    this.closeEncoder();
+    this.postDisarm();
+    this.graph?.pause();
+    if (!this.notifiedError) {
+      this.notifiedError = true;
+      this.onError?.(this.failureCode, message ?? this.failureMessage);
+    }
+  }
+
+  /** 关闭采集许可并立即作废旧批次：晚到的 PCM 与编码结果全部丢弃。 */
+  private postDisarm(): void {
+    try {
+      this.node?.port.postMessage({ type: 'disarm' });
+    } catch {
+      // 端口可能已关闭
+    }
+  }
+
+  private postCaptureArm(epoch: number): Promise<void> {
+    const node = this.node;
+    if (!node) return Promise.reject(micError('processor-error', 'capture node missing'));
+    return new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.captureWaiters.delete(epoch);
+        reject(micError('processor-error', 'capture arm timeout'));
+      }, 1000);
+      this.captureWaiters.set(epoch, { resolve, reject, timer });
+      node.port.postMessage({ type: 'arm', epoch });
+    });
+  }
+
+  private rejectCaptureWaiters(error: Error): void {
+    for (const [epoch, waiter] of this.captureWaiters) {
+      clearTimeout(waiter.timer);
+      waiter.reject(error);
+      this.captureWaiters.delete(epoch);
+    }
+  }
+
+  private onCaptureMessage(session: number, data: unknown): void {
+    if (!this.isSession(session) || this.failed || !this.sending) return;
+    if (!data || typeof data !== 'object') return;
+    const msg = data as Record<string, unknown>;
+    if (msg.type === 'armed') {
+      const epoch = Number(msg.epoch);
+      const waiter = this.captureWaiters.get(epoch);
+      if (!waiter) return;
+      clearTimeout(waiter.timer);
+      this.captureWaiters.delete(epoch);
+      if (msg.ok === false) waiter.reject(micError('processor-error', 'capture arm rejected'));
+      else waiter.resolve();
+      return;
+    }
+    if (msg.type !== 'pcm') return;
+    const pcm = msg.pcm;
+    const epoch = Number(msg.epoch);
+    if (!(pcm instanceof ArrayBuffer) || pcm.byteLength !== 1920) return;
+    if (!canAcceptPcm(this.gate, epoch)) return;
+    const view = new Int16Array(pcm);
+    const rms = frameRmsFromPcm16(view);
+    const peak = framePeakFromPcm16(view);
+    const now = performance.now();
+    if (this.mode === 'auto') {
+      const next = updateVad({ gateOpen: this.gateOpen, lastLoud: this.lastLoud }, rms, now, this.mode);
+      this.gateOpen = next.gateOpen;
+      this.lastLoud = next.lastLoud;
+    } else {
+      this.gateOpen = true;
+    }
+    this.onLevel?.(peak);
+    if (!this.transmitting) return;
+    if (!this.encoder || this.encoderEpoch !== this.gate.armedEpoch) return;
+    const AudioDataImpl = AudioDataCtor;
+    if (!AudioDataImpl) return;
+    try {
+      const dataImpl = new AudioDataImpl({
+        format: 's16',
+        sampleRate: 48000,
+        numberOfFrames: 960,
+        numberOfChannels: 1,
+        timestamp: this.ts,
+        data: pcm,
+      });
+      this.encoder.encode(dataImpl);
+      dataImpl.close();
+      this.ts = nextEncodeTimestamp(this.ts);
+    } catch {
+      this.fail('encoder-error', 'encode failed');
+    }
+  }
+
+  private createEncoder(epoch: number): boolean {
+    this.closeEncoder();
+    const Encoder = AudioEncoderCtor;
+    if (!Encoder) return false;
+    const session = this.sessionId;
+    const token = ++this.encoderToken;
+    let enc: AudioEncoder | null = null;
+    try {
+      enc = new Encoder({
+        output: (chunk: EncodedAudioChunk) => {
+          if (this.encoder !== enc || this.encoderToken !== token) return;
+          if (!canAcceptEncoded(this.gate, session, epoch)) return;
+          const bytes = new Uint8Array(chunk.byteLength);
+          chunk.copyTo(bytes);
+          this.onFrame?.(bytes);
+        },
+        error: () => {
+          if (this.encoder === enc && this.isSession(session)) this.fail('encoder-error', 'encoder error');
+        },
+      });
+      enc.configure({
+        codec: 'opus',
+        sampleRate: 48000,
+        numberOfChannels: 1,
+        bitrate: 40_000,
+      });
+    } catch {
+      try {
+        enc?.close();
+      } catch {
+        // 已关闭
+      }
+      return false;
+    }
+    this.encoder = enc;
+    this.encoderEpoch = epoch;
+    this.ts = 0;
+    return true;
+  }
+
+  private closeEncoder(): void {
+    const enc = this.encoder;
+    this.encoder = null;
+    this.encoderEpoch = 0;
+    this.encoderToken++;
+    try {
+      enc?.close();
+    } catch {
+      // 已经关了
+    }
+  }
+
+  /** 为新的有效意图分配发言批次：先让采集器接受新编号，再允许降噪器吸收新音频。 */
+  private async beginEpoch(): Promise<void> {
+    if (this.stopped || this.failed || !this.sending) return;
+    const session = this.sessionId;
+    const epoch = allocateEpoch(this.gate);
+    this.pendingEpoch = epoch;
+    if (!this.createEncoder(epoch)) {
+      this.fail('encoder-error', 'encoder unavailable');
+      return;
+    }
+    try {
+      await this.postCaptureArm(epoch);
+      if (!this.isSession(session) || !this.sending || this.pendingEpoch !== epoch) return;
+      if (this.graph?.kind === 'rnnoise') {
+        await this.graph.arm(epoch);
+        if (!this.isSession(session) || !this.sending || this.pendingEpoch !== epoch) return;
+      }
+      this.gate.armedEpoch = epoch;
+    } catch (e) {
+      if (!this.isSession(session) || this.pendingEpoch !== epoch) return;
+      const code = classifyMicError(e, 'processor');
+      this.fail(code, e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  /** 打开或关闭采集许可。关闭是同步生效的：立即作废旧批次并停掉编码器。 */
+  setSending(on: boolean): void {
+    if (this.stopped || this.failed) return;
+    if (on === this.sending && (on || this.gate.armedEpoch === 0)) return;
+    if (on) {
+      this.sending = true;
+      this.gate.permitted = true;
+      if (this.mode === 'auto') {
+        this.gateOpen = false;
+        this.lastLoud = -1e9;
+      } else {
+        this.gateOpen = true;
+      }
+      void this.beginEpoch();
+      return;
+    }
+    this.sending = false;
+    this.gateOpen = false;
+    this.lastLoud = -1e9;
+    this.pendingEpoch = 0;
+    revokeGate(this.gate);
+    this.rejectCaptureWaiters(micError('cancelled'));
+    this.closeEncoder();
+    this.postDisarm();
+    const session = this.sessionId;
+    if (this.graph?.kind === 'rnnoise') {
+      this.graph.pause();
+      void this.graph.reset().catch((e) => {
+        if (this.isSession(session)) {
+          this.fail(classifyMicError(e, 'processor'), e instanceof Error ? e.message : String(e));
+        }
+      });
+    }
   }
 
   /**
    * 换说话方式。切到自动时先把门关上，等下一帧真的有人声再开；
    * 常开和按住说话直接放行。
    */
-  setMode(mode: MicMode) {
+  setMode(mode: MicMode): void {
     this.mode = mode;
-    this.gateOpen = mode !== 'auto';
-    this.lastLoud = -1e9;
+    if (mode === 'auto') {
+      this.gateOpen = false;
+      this.lastLoud = -1e9;
+    } else {
+      this.gateOpen = true;
+    }
   }
 
-  /**
-   * 上行音量：0 = 对方听不到，1 = 原始电平，2 = 放大一倍。
-   * 改的是编码前的 PCM，所以对方听到的就是这个音量，也连带影响自己的电平条。
-   */
-  setVolume(v: number) {
+  /** 上行音量：0 = 对方听不到，1 = 原始电平，2 = 放大一倍。 */
+  setVolume(v: number): void {
     this.volume = clampGain(v);
     if (this.input && this.ctx) {
-      // 直接赋值会有「咔」的一下，20ms 斜坡过去
       this.input.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.02);
     }
   }
@@ -183,34 +464,58 @@ export class MicSender {
     return this.sending;
   }
 
-  /** 这一刻是否真的在往外发帧（自动模式下静音时是 false）。 */
-  get transmitting() {
-    return this.sending && (this.mode !== 'auto' || this.gateOpen);
+  get healthy() {
+    return !this.stopped && !this.failed;
   }
 
-  stop() {
+  /** 这一刻是否真的在往外发帧（自动模式下静音时是 false）。 */
+  get transmitting() {
+    return (
+      !this.stopped &&
+      !this.failed &&
+      this.sending &&
+      this.gate.permitted &&
+      this.gate.armedEpoch !== 0 &&
+      (this.mode !== 'auto' || this.gateOpen)
+    );
+  }
+
+  stop(): void {
+    if (this.stopped && !this.ctx && !this.stream && !this.graph && !this.node) return;
+    this.stopped = true;
+    this.sending = false;
+    this.gateOpen = false;
+    this.pendingEpoch = 0;
+    revokeGate(this.gate);
+    this.rejectCaptureWaiters(micError('cancelled'));
+    this.closeEncoder();
     try {
-      this.node?.port.postMessage('mute');
+      this.node?.port.postMessage({ type: 'disarm' });
       this.node?.disconnect();
-      this.source?.disconnect();
       this.input?.disconnect();
       this.sink?.disconnect();
     } catch {
       // 已经断了
     }
     this.node = null;
-    this.source = null;
     this.input = null;
     this.sink = null;
     try {
-      this.encoder?.close();
+      this.graph?.dispose();
     } catch {
-      // 已经关了
+      // 已经释放
     }
-    this.encoder = null;
+    this.graph = null;
     this.stream?.getTracks().forEach((t) => t.stop());
     this.stream = null;
-    void this.ctx?.close();
+    const ctx = this.ctx;
     this.ctx = null;
+    if (ctx && ctx.state !== 'closed') void ctx.close();
+    this.sessionId = 0;
+    this.effectiveMode = null;
+    this.onFrame = null;
+    this.onLevel = null;
+    this.onError = null;
   }
 }
+

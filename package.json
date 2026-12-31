@@ -12,7 +12,9 @@
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:audio": "node --experimental-strip-types --test test/rnnoise-config.mjs test/rnnoise-frames.mjs test/rnnoise-lifecycle.mjs test/rnnoise-wasm.mjs test/recovery.mjs",
+    "test:audio:assets": "node --experimental-strip-types --test test/rnnoise-assets.mjs"
   },
   "dependencies": {
     "@douyinfe/semi-icons": "^2.89.0",

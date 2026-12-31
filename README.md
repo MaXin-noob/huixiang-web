@@ -35,7 +35,7 @@ TeamSpeak 的语音和频道体验很好，但先把官方客户端装好、配�
 ### 🎧 语音与频道
 
 - 双向 Opus 语音；支持「自动 / 常开 / 按住说话」三种说话方式，安静时不发送、不占上行。
-- 可选择输入设备、测试麦克风，调整回声消除、噪声抑制、自动增益和进服开麦行为。浏览器支持时还可切换输出设备。麦克风与扬声器可分别静音和调节音量。
+- 可选择输入设备、测试麦克风，调整回声消除、自动增益、降噪方式（关闭 / 浏览器降噪 / AI 降噪 RNNoise）和进服开麦行为。浏览器支持时还可切换输出设备。麦克风与扬声器可分别静音和调节音量。
 - 频道树展示、折叠、按频道或成员搜索、频道图标与受保护的频道；双击即可进入。
 - 管理员可在权限允许时新建、编辑、删除频道并调整同级排序。
 - 成员列表展示头像、说话状态、暂离与直播状态；成员资料卡可查看频道、身份组并单独调节音量。
@@ -78,6 +78,25 @@ TeamSpeak 的语音和频道体验很好，但先把官方客户端装好、配�
 
 > **当前边界**　摄像头共享暂未接入界面。语音需要浏览器支持 WebCodecs。点对点共享时，观众越多，主播需要的上行带宽越大。窄屏下可在频道栏与聊天区之间切换。
 
+### 语音降噪（AI / RNNoise）
+
+「设置 → 语音 → 输入处理」里的**降噪方式**提供三档，默认仍是**浏览器降噪**：
+
+| 选项 | 行为 |
+| :--- | :--- |
+| 关闭 | 不再向浏览器请求降噪处理，驱动或耳机自身的处理不受影响 |
+| 浏览器降噪（默认） | 沿用浏览器提供的降噪，适合日常通话 |
+| AI 降噪（RNNoise） | 在本机 CPU 上运行预训练模型，尝试压低风扇、空调等持续背景声，可能增加耗电和少量延迟 |
+
+使用要点：
+
+- **只在手动选择后启用**。首次使用、升级旧设置或未手动选过 AI 时不会下载模型；只有选择「AI 降噪（RNNoise）」后，开麦或试听才会按需加载 WASM（约 14.8 MB）。
+- **先试听再通话**。可在同一设置页打开麦克风测试试听处理后效果；试听不上传语音，也不占用通话状态。
+- **自动回退不影响偏好**。模型加载失败、版本不匹配、无法关闭浏览器降噪或处理异常时，页面会说明原因并尽量安全回退到浏览器降噪；无法确认回退安全时保持闭麦，可点「重试 AI」或改回其他模式。
+- 回声消除与自动增益仍独立开关；AI 模式会严格要求关闭浏览器降噪，避免两层降噪叠加削弱轻声。
+- 想改回：在同一位置选择「浏览器降噪」或「关闭」即可，立即生效并保存。
+- 构建开关：只有设置 `VITE_RNNOISE_ENABLED=true` 的构建才展示 AI 选项（`.env.production` 已开启，关闭时已存的 AI 偏好会保留并回退说明）。模型在本机运行，详见[隐私说明](PRIVACY.md)与[第三方声明](tools/rnnoise/THIRD_PARTY_NOTICES.md)。
+
 ## 🚀 快速开始
 
 ### 在浏览器中使用
@@ -102,6 +121,8 @@ pnpm dev
 ```bash
 pnpm run lint
 pnpm run build
+pnpm run test:audio          # 配置迁移、帧适配、生命周期、真实 WASM 对照与重连
+pnpm run test:audio:assets   # 需在 build 之后运行：核对 dist 中的 WASM / Worklet 与清单
 ```
 
 构建会执行 TypeScript 类型检查并输出静态文件到 `dist/`。本仓库只包含 Web 前端，自建时还需要搭配独立的回响网关；服务端部署与自建配置请参考 [huixiang-gateway](https://github.com/MaXin-noob/huixiang-gateway) 仓库的部署文档。
@@ -121,7 +142,8 @@ huixiang-web/
 ├─ .github/                  CI 配置
 ├─ src/                      前端源码
 │  ├─ components/            页面与交互组件（连接页、服务器页、文件、好友、串流等）
-│  ├─ audio/                 语音采集、解码、播放与提示音
+│  ├─ audio/                 语音采集、降噪、解码、播放与提示音
+│  │  └─ rnnoise/            RNNoise 运行时：清单、加载校验、探测、Worklet 与 wasm 资产
 │  ├─ App.tsx                应用根组件：连接生命周期、账号、语音与串流状态
 │  ├─ gateway.ts             与回响网关的 WebSocket 通信
 │  ├─ protocol.ts            前后端消息类型、本地存储、频道树工具
@@ -135,7 +157,8 @@ huixiang-web/
 │  ├─ styles.css             全局样式
 │  └─ ...
 ├─ public/                   图标、PWA manifest、Service Worker
-├─ test/                     浏览器端 E2E 验证脚本
+├─ tools/rnnoise/            RNNoise 锁定源码、适配层、构建脚本与原生对照
+├─ test/                     浏览器端 E2E 验证脚本与音频自动化测试
 ├─ index.html
 ├─ vite.config.ts
 ├─ tsconfig.json
@@ -151,6 +174,7 @@ huixiang-web/
 | 能力 | 需要 |
 | :--- | :--- |
 | 语音 | 支持 WebCodecs（`AudioEncoder` / `AudioDecoder`）的现代浏览器，推荐最新版 Chrome / Edge |
+| AI 降噪（RNNoise） | 除语音能力外还需 WebAssembly、AudioWorklet、48 kHz 音频上下文与安全上下文（HTTPS / localhost）；不满足时保留关闭 / 浏览器降噪两种路径 |
 | 频道、文字、文件、屏幕共享 | 现代桌面或移动浏览器 |
 | 安装为应用 | 支持 PWA 的浏览器 |
 
@@ -158,7 +182,7 @@ huixiang-web/
 
 ## 🔐 隐私说明
 
-勾选「记住密码」会将邮箱和密码以可逆编码保存在当前浏览器。绑定第三方账号会在网关保存绑定关系和加密的登录快照。频道消息保存在本机，启用历史服务时网关也会保留记录。详见[隐私说明](PRIVACY.md)。
+勾选「记住密码」会将邮箱和密码以可逆编码保存在当前浏览器。绑定第三方账号会在网关保存绑定关系和加密的登录快照。频道消息保存在本机，启用历史服务时网关也会保留记录。选择 AI 降噪时，模型文件从本站同源静态资源加载并在本机运行，原始录音不会发送给模型提供方或第三方。详见[隐私说明](PRIVACY.md)。
 
 ## 🤝 参与贡献
 
@@ -182,6 +206,7 @@ huixiang-web/
 
 - 回响网关中的 TeamSpeak 协议实现移植自开源项目 [PocketTS](https://github.com/korppujauho/pocketts)，感谢原作者 KorppuJauho 的分享。
 - 前端构建基于 [React](https://react.dev/)、[Vite](https://vite.dev/) 与 [Semi Design](https://semi.design/) 等开源项目。
+- AI 降噪使用 [Xiph RNNoise](https://github.com/xiph/rnnoise)（BSD-3-Clause）及其默认预训练模型，经由 Zig / wasi-libc 编译为 WebAssembly。版权与许可文本见构建产物随附的 [`third-party-notices.txt`](https://ts.xinmouren.cn/third-party-notices.txt) 与 [`tools/rnnoise/THIRD_PARTY_NOTICES.md`](tools/rnnoise/THIRD_PARTY_NOTICES.md)。
 
 ## 📄 许可证
 

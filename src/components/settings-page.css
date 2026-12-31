@@ -390,6 +390,27 @@
   line-height: 1.55;
 }
 
+.us-section-sub {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.us-mic-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #f4f7fb;
+  color: #34425a;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
 .us-device-error {
   display: flex;
   align-items: center;

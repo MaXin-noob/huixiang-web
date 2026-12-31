@@ -19,8 +19,11 @@ import {
   type AccountState,
   type MicMode,
   type MicProcessingOptions,
+  type MicRuntimeStatus,
+  type NoiseMode,
   type State,
 } from '../protocol';
+import { describeMicStatus } from '../audio/mic-processing';
 import {
   describeAudioDeviceError,
   enumerateAudioDevices,
@@ -77,7 +80,10 @@ export interface SettingsPageProps {
   micLevel?: number;
   /** 输入处理开关（回声消除 / 噪声抑制 / 自动增益）。 */
   micProcessing?: MicProcessingOptions;
-  onMicProcessingChange?: (key: keyof MicProcessingOptions, enabled: boolean) => void;
+  onMicProcessingChange?: (next: MicProcessingOptions) => void;
+  micStatus?: MicRuntimeStatus;
+  rnnoiseEnabled?: boolean;
+  onMicRetry?: () => void;
   /** 是否允许自动开麦（进服/重连静默恢复的总开关）。 */
   autoMicEnabled?: boolean;
   onAutoMicEnabledChange?: (enabled: boolean) => void;
@@ -129,6 +135,9 @@ export default function SettingsPage(props: SettingsPageProps) {
     micLevel = 0,
     micProcessing = DEFAULT_MIC_PROCESSING,
     onMicProcessingChange,
+    micStatus,
+    rnnoiseEnabled = false,
+    onMicRetry,
     autoMicEnabled = true,
     onAutoMicEnabledChange,
     restoreMicState = true,
@@ -824,13 +833,57 @@ export default function SettingsPage(props: SettingsPageProps) {
               micLevel={micLevel}
               micProcessing={micProcessing}
               micDeviceId={micDeviceId}
+              rnnoiseEnabled={rnnoiseEnabled}
             />
 
             <div className="us-section">
               <h4 className="us-section-title">输入处理</h4>
               <p className="us-desc">
-                控制麦克风的原生音频处理；开关立即保存。正在开麦时会自动重启采集以应用新设置，未开麦时在下次开麦生效。
+                降噪方式与回声消除、自动增益开关立即保存。正在开麦时会准备并切换采集以应用新设置，未开麦时在下次开麦生效；关闭麦克风时只保存偏好，不申请录音权限。
               </p>
+              <div className="us-section-sub">
+                <div className="us-device-label" id="us-noise-mode-label">降噪方式</div>
+                <RadioGroup
+                  className="sh-mode-group"
+                  type="button"
+                  value={micProcessing.noiseMode}
+                  aria-label="降噪方式"
+                  onChange={(e) =>
+                    onMicProcessingChange?.({
+                      ...micProcessing,
+                      noiseMode: e.target.value as NoiseMode,
+                    })
+                  }
+                >
+                  <Radio value="off">关闭</Radio>
+                  <Radio value="native">浏览器降噪</Radio>
+                  {rnnoiseEnabled && <Radio value="rnnoise">AI 降噪（RNNoise）</Radio>}
+                </RadioGroup>
+                <p className="us-device-note">
+                  {micProcessing.noiseMode === 'off'
+                    ? '关闭回响请求的降噪处理；浏览器、驱动或耳机仍可能有自己的处理。'
+                    : micProcessing.noiseMode === 'rnnoise'
+                      ? 'AI 降噪（RNNoise）在本机处理，尝试减轻风扇等背景声，可能增加耗电和少量延迟；无法完全去掉键盘声、旁人说话或扬声器回声。'
+                      : '使用浏览器提供的降噪，适合日常通话。'}
+                </p>
+                {micProcessing.noiseMode === 'rnnoise' && !rnnoiseEnabled && (
+                  <div className="sh-set-hint" role="status">
+                    AI 降噪未在当前版本开放，已保存的选择会保留；实际开麦时将自动回退并说明原因。
+                  </div>
+                )}
+                {micStatus && (
+                  <div className="us-mic-status" role="status">
+                    <span>{describeMicStatus(micStatus)}</span>
+                    {(micStatus.phase === 'fallback' || micStatus.phase === 'failed') &&
+                      micStatus.preferredMode === 'rnnoise' &&
+                      onMicRetry && (
+                        <Button size="small" theme="borderless" onClick={onMicRetry}>
+                          重试 AI
+                        </Button>
+                      )}
+                  </div>
+                )}
+              </div>
               {(
                 [
                   {
@@ -839,17 +892,12 @@ export default function SettingsPage(props: SettingsPageProps) {
                     desc: '减少扬声器声音被麦克风再次收进去，外放时建议开启。',
                   },
                   {
-                    key: 'noiseSuppression',
-                    label: '噪声抑制',
-                    desc: '压低持续的背景噪声，让人声更清楚。',
-                  },
-                  {
                     key: 'autoGainControl',
                     label: '自动增益',
                     desc: '自动调整麦克风灵敏度，让小声和大声更均衡。',
                   },
                 ] as Array<{
-                  key: keyof MicProcessingOptions;
+                  key: 'echoCancellation' | 'autoGainControl';
                   label: string;
                   desc: string;
                 }>
@@ -863,13 +911,15 @@ export default function SettingsPage(props: SettingsPageProps) {
                     className="sh-notify-switch us-notify-switch"
                     size="default"
                     checked={micProcessing[item.key]}
-                    onChange={(checked) => onMicProcessingChange?.(item.key, checked)}
+                    onChange={(checked) =>
+                      onMicProcessingChange?.({ ...micProcessing, [item.key]: checked })
+                    }
                     aria-label={item.label}
                   />
                 </div>
               ))}
               <p className="us-device-note">
-                某些麦克风或系统驱动可能忽略这些开关，实际效果以设备支持为准。
+                三种模式都保持你原有的回声消除、自动增益、设备选择和音量；某些麦克风或系统驱动可能忽略这些开关，实际效果以设备支持为准。
               </p>
             </div>
 
