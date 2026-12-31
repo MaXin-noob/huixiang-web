@@ -7,6 +7,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "voice:e2e": "node tools/voice-e2e/run.mjs",
+    "test:voice:offline": "node --test test/voice-e2e/*.test.mjs",
     "build": "tsc -b && vite build",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
