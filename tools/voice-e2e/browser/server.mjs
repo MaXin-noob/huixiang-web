@@ -42,9 +42,14 @@ const hooks = {
   'audio/context.ts': [['return new Ctor(init);','return hx.context(init);']],
   'audio/cues.ts': [['ctx = new Ctor();','ctx = hx.context();']],
   'audio/player.ts': [
-    ['if (this.broken) return;', 'if (this.broken || !hx.receive(clientId, opus.length)) return;'],
+    ['play(clientId: number, codec: number, opus: Uint8Array) {\n    if (this.closed) return;',
+      'play(clientId: number, codec: number, opus: Uint8Array) {\n    if (this.closed || !hx.receive(clientId, opus.length)) return;'],
     ['gain.connect(this.master);','gain.connect(this.master); hx.gain(clientId, gain, this.ctx);'],
-    ['src.start(when);','src.start(when); hx.decoded(clientId);'],
+    ['const packet = p.pending.splice(index, 1)[0];','const packet = p.pending.splice(index, 1)[0]; hx.decoded(clientId);'],
+    ['src.start(when);','src.start(when); hx.scheduled(clientId);'],
+    ['p.softSince = plan.softSince;', 'p.softSince = plan.softSince; hx.skipped(clientId, plan.dropped);'],
+    ['const previous = p.decoder;', 'const previous = p.decoder; hx.skipped(clientId, p.pending.length - retain.length);'],
+    ['if (p.talkEpoch === frame.talkEpoch) this.onLevel?.(clientId, frame.peak);', 'hx.played(clientId); if (p.talkEpoch === frame.talkEpoch) this.onLevel?.(clientId, frame.peak);'],
   ],
   'audio/mic-input.ts': [
     ["options.deviceId ?? ''", 'hx.device()'],

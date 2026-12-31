@@ -153,6 +153,7 @@ export function recorder({dir}, session, report, abort, refs, play = playWav) {
       const row = {key,r,sender,sample,recordStart,delayMs,rtt:clock.rtt,playOffsetMs,
         frames:delta(sender,'frames'),gate:delta(sender,'gate'),sent:delta(sender,'sent'),
         suppressed:delta(sender,'suppressed'),received:delta(r,'received'),decoded:delta(r,'decoded'),
+        scheduled:delta(r,'scheduled'),played:delta(r,'played'),skipped:delta(r,'skipped'),
         lamp:delta(r,'lamp'),wrong:wrong?.matched ?? false,rendered:samples.length,...result}
       report.metric(row)
       if (wrong?.matched) expect(false,'检测到其他线路的样本 '+r)
