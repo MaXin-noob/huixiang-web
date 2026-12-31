@@ -2,8 +2,8 @@ import { execFileSync } from 'node:child_process';
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
-// 构建时把当前 Git 提交短号注入到页面里，设置页显示的 Web 版本随每次构建自动更新，
-// 不需要手动改 package.json 的 version。
+// 构建时注入当前 Git 提交短号；正式发布前递增 package.json 的 version，
+// 设置页同时展示语义版本和实际构建提交。
 type ProcessLike = {
   env?: Record<string, string | undefined>;
   cwd?: () => string;
