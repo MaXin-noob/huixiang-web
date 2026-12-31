@@ -42,8 +42,19 @@ src/
     gain.ts                增益换算
     cues.ts                进出频道提示音（Web Audio 合成，无音频文件）
     player.ts              下行：每人一个 AudioDecoder，Web Audio 排程播放
-    mic.ts                 上行：AudioWorklet 攒 20ms → 自动人声检测 → AudioEncoder 编 Opus
+    mic.ts                 上行：MicSender，AudioWorklet 攒 20ms → 自动人声检测 → AudioEncoder 编 Opus
     capture-worklet.js     采集用的 worklet（纯 JS，不能写 TS）
+    mic-processing.ts      降噪方式、偏好迁移、媒体约束、实际降噪判定与错误分类（纯逻辑）
+    mic-input.ts           统一创建麦克风输入图（通话 / 试听共用约束与可选 RNNoise 节点）
+    mic-gate.ts            主线程发送许可（会话 / 发言编号）
+    mic-timing.ts          编码时间戳步长常量
+    mic-vad.ts             自动模式门限与尾音（纯函数）
+    rnnoise/
+      manifest.ts          与 tools/rnnoise/manifest.json 对齐的锁定清单
+      loader.ts            同源 WASM 获取、摘要/大小/MIME 校验、限时、并发去重、失败清缓存
+      probe.ts             导入导出、ABI、帧长、内存区间与静音自检（_initialize 后）
+      rnnoise-worklet.js   AudioWorklet：持有实例、480 点适配、缩放、重置、一次性故障通知
+      rnnoise.wasm         受控二进制资产（14,801,219 字节，摘要见清单）
   components/
     ConnectPage.tsx        登录 / 游客连接：地址、昵称、密码、口令、最近连接；云书签
     ServerHome.tsx         服务器页：频道列表、成员、聊天、控制条、文件/好友抽屉、设置
@@ -79,6 +90,27 @@ src/
 - **worklet 必须连到 destination** 才会被驱动，中间垫一个 `gain=0` 的节点，不然麦克风会从扬声器放出来。
 - **OpusHead 那 19 字节不能省**，WebCodecs 的 opus 解码器没有它就报配置错误。
 
+### 降噪方式与输入图
+
+「设置 → 语音 → 输入处理」的降噪方式是三选一（`off` / `native` / `rnnoise`），默认 `native`；回声消除、自动增益仍独立开关。构建开关 `VITE_RNNOISE_ENABLED=true` 只决定是否展示 AI 选项，不会改变默认值；关闭时已保存的 `rnnoise` 偏好继续保留，开麦时按自动回退处理并说明原因。
+
+```
+关闭 / 浏览器降噪：媒体源 →（可选输入 Gain）→ capture-worklet → 零增益 → 输出
+AI 降噪（RNNoise）：媒体源 → rnnoise-worklet →（输入 Gain）→ capture-worklet → 零增益 → 输出
+试听：媒体源 → 与通话相同的可选 RNNoise 节点 → 分析器 →（可选监听增益）→ 输出
+```
+
+- **约束**：`buildAudioConstraints()` 生成。AI 模式严格请求 `noiseSuppression: { exact: false }`，启动后必须由 `track.getSettings().noiseSuppression === false` 核验（`verifyNativeNoiseOff()`），无法核验或返回 `true` 时拒绝叠加模型。`native` 维持原布尔请求。
+- **偏好迁移**：只保留一个真值 `noiseMode`。旧 `noiseSuppression: false` → `off`，旧 `true` 或缺失 → `native`；合法 `noiseMode` 优先于旧字段；未知值绝不解释为 AI。写回 localStorage 时同时生成兼容布尔值 `noiseSuppression = noiseMode !== 'off'`，该兼容值不会直传给 AI 采集。
+- **用户选择与实际状态分离**：`MicRuntimeStatus` 含 `phase`（`idle` / `preparing` / `active` / `fallback` / `failed`）、`preferredMode`、`effectiveMode`、`reason` 与 `surface`（`call` / `test`），文案由 `describeMicStatus()` 统一生成，试听不覆盖通话状态。
+- **加载**（`rnnoise/loader.ts`）：仅在用户已手动选 AI 且真正开始采集或试听时按需加载；校验 HTTP 状态、拒绝 HTML、校验 WASM 魔数 / 固定大小 / SHA-256，MIME 为 `application/wasm` 时尝试 `compileStreaming`（保留克隆字节做摘要校验），流式失败再字节编译一次。同一 URL+版本并发去重，失败清掉失效 Promise；默认 3 秒超时只让当前调用失效，底层任务仍可复用。
+- **运行时**（`probe.ts` 与 `rnnoise-worklet.js`）：产物是 WASI reactor，实例化后先调用 `_initialize()`；仅实现清单中的 4 个导入（`fd_prestat_get` / `fd_prestat_dir_name` 返回 `EBADF`，`random_get` 实际写内存且越界返回 `EFAULT`，`proc_exit` 直接抛错），未知导入直接拒绝。主线程探测与 Worklet 构造都会校验 ABI 版本、480 帧长、指针/对齐/区间并跑一帧静音自检。主线程探测必须用异步 `WebAssembly.instantiate`：产物初始内存约 14.4 MB，Chrome 禁止主线程同步 `new WebAssembly.Instance` 实例化超过 8 MB 内存的模块；Worklet 内不受此限制。
+- **480 点适配**：浏览器回调块长可变（常见 128），处理器用固定 480 点 `input` / `readyOutput`，每消费一个旧输出位置就写入一个新输入，满 480 调一次模型。前 480 点输出为适配缓冲的静音，固定引入 10 ms 调度延迟；模型内部延迟另计。缩放只在 `rnnoise-worklet.js` 一层完成：输入 `*32768` 限幅到 `[-32768, 32767]`，输出 `/32768` 并限幅到 `[-1, 1]`；非有限输入按 0 计并累计次数。用户音量仍由后续 Gain 调整。
+- **模型 API**：`tools/rnnoise/hx_rnnoise.c` 提供 `hx_abi_version` / `hx_frame_size` / `hx_create` / `hx_destroy` / `hx_input_ptr` / `hx_output_ptr` / `hx_process` / `hx_reset`；`hx_process` 返回语音概率（错误返回 -1），检测门限仍用现有 RMS，不使用模型概率开关麦克风。`hx_reset` 调用 `rnnoise_init(state, NULL)`，W02 已验证与新实例逐点一致。
+- **生命周期**：`MicSender` 初始化期间默认禁发，全部守卫装好后按当前说话方式一次性激活；`capture-worklet` 与降噪器通过控制消息传递会话 / 发言编号（`epoch`），松键、闭麦、静音、切换设备或处理器故障时同步关本地发送许可并清空 480 点适配缓冲、960 点残块、编码器旧输出，迟到批次不会进入 `gateway.voice`。每次新发言前重置降噪状态；闭麦时停止吸收输入。
+- **切换与回退**：闭麦时改设置只保存；开麦中切换先在不影响旧图的前提下预加载，再停旧建新（同一时间最多一张有效图）。模型、资源或版本错误保留旧图或回退浏览器降噪，不更换用户所选设备；运行中 `processor-error` 仅在故障实例确为 `rnnoise` 时尝试一次同设备浏览器降噪（必须核验为开启），否则安全闭麦。用户主动切到关闭 / 浏览器降噪失败时不会擅自重启 AI。
+- **试听**：`MicTestPanel` 复用同一 `createMicInput`，分析器与监听都取处理后输出，保持低初始音量与默认不监听；所有等待点可取消，晚到流立即停止；试听不构造 `MicSender`，不调用任何网关语音接口。
+
 ### 说话方式
 
 控制条上的三档决定「这一帧要不要发」：
@@ -96,6 +128,7 @@ src/
 | 能力 | 需要 |
 |---|---|
 | 语音 | WebCodecs（`AudioDecoder` / `AudioEncoder`）：Chrome/Edge 94+、Firefox 130+、Safari 26+（iOS 26+） |
+| AI 降噪（RNNoise） | 额外需要 WebAssembly、AudioWorklet、48 kHz AudioContext、安全上下文；单线程、无 SIMD 要求。不满足时保留关闭 / 浏览器降噪 |
 | 文字、频道 | 任何现代浏览器 |
 
 不支持 WebCodecs 时页面顶部会提示，文字和频道功能照常可用。
@@ -111,6 +144,7 @@ src/
 | `huixiang.recent` | 最近连过的地址，最多 8 条 |
 | `huixiang.micGain` / `huixiang.volumes` | 麦克风增益、按 uid 记的成员音量 |
 | `huixiang.micMode` | 说话方式：`auto` 自动（默认）/ `open` 常开 / `ptt` 按住说话 |
+| `huixiang.micProcessing` | 输入处理：`echoCancellation`、`autoGainControl`、`noiseMode`（`off` / `native` 默认 / `rnnoise`），并写回兼容旧版的 `noiseSuppression` 布尔值；存储失败时本次内存设置仍生效并提示 |
 | `huixiang.pokeText` | 戳一戳时发送的自定义文案（留空用默认「戳了你一下」，最长 60 字） |
 | `huixiang.notify` | 桌面消息通知开关（`1` 开 / `0` 关；真正的权限在浏览器站点设置里） |
 | `huixiang.liveNotify` | 开播时是否在频道发一条带观看链接的直播提示（`0` 关，未设置按开处理） |
@@ -136,6 +170,32 @@ FAKE_MIC=1 node test/shot.mjs http://127.0.0.1:8080/ shot.png 3000 "..."
 ```
 
 `FAKE_MIC=1` 会带上 `--use-fake-device-for-media-stream` 和 `--use-fake-ui-for-media-stream`，不需要真设备也不用点授权。
+
+### 音频自动化测试
+
+```bash
+pnpm run lint
+pnpm run build
+pnpm run test:audio          # rnnoise-config / rnnoise-frames / rnnoise-lifecycle / rnnoise-wasm / recovery
+pnpm run test:audio:assets   # 读取 dist，核对带内容哈希的 WASM / Worklet、入口引用与版本号
+```
+
+- `test/rnnoise-config.mjs`：偏好迁移与冲突、24 种约束组合、实际降噪判定、错误分类、状态文案（C01–C03）。
+- `test/rnnoise-frames.mjs`：480 点适配（F01–F04）与说话方式 / 发送许可 / PTT 规则（L03–L05）。
+- `test/rnnoise-lifecycle.mjs`：并发切换、取消、试听互斥与回退（L01、L02、L06、L07、A01）。
+- `test/rnnoise-wasm.mjs`：清单与真实 WASM 一致、加载器（去重 / 失败清理 / 摘要 / MIME / HTML / 超时）、真实 WASM 与原生对照（W01）、重置与并行隔离（W02）、无效句柄与导入（W03）。
+- `test/rnnoise-assets.mjs`：构建产物 A02 核对，必须在 `pnpm run build` 之后运行。
+- `test/recovery.mjs`：既有重连恢复用例（含 60 秒窗口）。
+
+CI（`.github/workflows/ci.yml`）在 `pnpm run build` 后依次运行 `pnpm run test:audio` 与 `pnpm run test:audio:assets`，不依赖真实麦克风、线上身份或外网模型下载。
+
+### RNNoise 构建与清单
+
+- 锁定的上游源码、模型校验值、工具链版本、编译参数、源文件顺序、导入导出列表与 W01/W02 阈值都记录在 [`tools/rnnoise/manifest.json`](tools/rnnoise/manifest.json)，`src/audio/rnnoise/manifest.ts` 是其 TS 镜像；两份由测试核对一致。
+- 产物版本 `rnnoise-70f1d25-0a8755f8-abi1` 由上游短号、模型摘要前 8 位与 ABI 版本组成。Vite 输出带内容哈希的 `rnnoise-<hash>.wasm` 与 `rnnoise-worklet-<hash>.js`，入口引用同版本配对；不加入 index.html 预加载，也不加入 `sw.js` 预缓存（只有用户实际选择 AI 后才请求，命中同源运行时缓存后按哈希 URL 区分版本）。
+- 复现步骤、为何使用固定 Zig 而非 Emscripten、原生与 WASM 对照数据与许可说明见 [`tools/rnnoise/README.md`](tools/rnnoise/README.md)；第三方声明见 [`public/third-party-notices.txt`](public/third-party-notices.txt)（构建后位于 `dist/third-party-notices.txt`）。
+- 模型权重压缩包未附独立许可文本，正式发布前需项目负责人确认再分发条件（开发书 3.2）。
+- 本地开发默认构建不展示 AI 选项；要在 `pnpm dev` 里验证，启动前设置环境变量 `VITE_RNNOISE_ENABLED=true`（`.env.production` 已显式开启，生产构建不需额外设置）。
 
 ## 账号与头像
 
@@ -170,7 +230,7 @@ FAKE_MIC=1 node test/shot.mjs http://127.0.0.1:8080/ shot.png 3000 "..."
 
 **尚未接入界面**　移动其他成员到频道、摄像头共享。
 
-**其他入口**　`SettingsPage.tsx` 管理音频设备、麦克风测试、输入处理、进服开麦偏好和账号绑定。桌面壳内还可通过 `ClientSettingsSection.tsx` 配置全局快捷键、说话浮窗和更新。
+**其他入口**　`SettingsPage.tsx` 管理音频设备、麦克风测试、输入处理（回声消除 / 自动增益 / 降噪方式及实际状态与重试）、进服开麦偏好和账号绑定。桌面壳内还可通过 `ClientSettingsSection.tsx` 配置全局快捷键、说话浮窗和更新。
 
 > 说明：旧版 `ServerPage` 时代的私聊面板已合并进「好友」抽屉——对方在线走服务器私聊，离线走云端聊天（Matrix）。
 
