@@ -1,16 +1,3 @@
-param(
-    [ValidateSet('inspect', 'play')]
-    [string]$Action = 'inspect',
-    [int]$DeviceId = -1,
-    [string]$ExpectedName = '',
-    [string]$File = '',
-    [int]$DurationMs = 0
-)
-
-$ErrorActionPreference = 'Stop'
-[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
-
-Add-Type -TypeDefinition @'
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -355,7 +342,7 @@ public static class HuiXiangWinMM
             Console.Out.WriteLine("HUIXIANG_WAVE_STARTED " + result.startedAt);
             Console.Out.Flush();
 
-            long actualDuration = (long)Math.Ceiling(pcm.Length / 96000.0);
+            long actualDuration = (long)Math.Ceiling(pcm.Length / 96.0);
             long duration = Math.Max((long)expectedDurationMs, actualDuration);
             long limit = Math.Max(10000L, duration + 8000L);
             Stopwatch elapsed = Stopwatch.StartNew();
@@ -437,57 +424,4 @@ public static class HuiXiangWinMM
         {
         }
     }
-}
-'@
-
-try
-{
-    if ($Action -eq 'inspect')
-    {
-        $devices = @()
-        foreach ($device in [HuiXiangWinMM]::Enumerate())
-        {
-            $devices += [ordered]@{
-                id       = [int]$device.id
-                name     = [string]$device.name
-                channels = [int]$device.channels
-                formats  = [uint32]$device.formats
-                support  = [uint32]$device.support
-            }
-        }
-        [ordered]@{
-            ok      = $true
-            devices = @($devices)
-        } | ConvertTo-Json -Compress -Depth 6
-        exit 0
-    }
-
-    if ([string]::IsNullOrWhiteSpace($File))
-    {
-        throw 'missing File parameter'
-    }
-    $result = [HuiXiangWinMM]::Play($DeviceId, $ExpectedName, $File, $DurationMs)
-    [ordered]@{
-        ok        = [bool]$result.ok
-        startedAt = [long]$result.startedAt
-        endedAt   = [long]$result.endedAt
-        code      = [int]$result.code
-        error     = [string]$result.error
-    } | ConvertTo-Json -Compress -Depth 4
-    if ($result.ok)
-    {
-        exit 0
-    }
-    exit 1
-}
-catch
-{
-    [ordered]@{
-        ok        = $false
-        startedAt = [long]0
-        endedAt   = [long]0
-        code      = -1
-        error     = [string]$_.Exception.Message
-    } | ConvertTo-Json -Compress -Depth 4
-    exit 1
 }

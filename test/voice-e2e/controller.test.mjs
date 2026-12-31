@@ -48,6 +48,11 @@ test('S02/S04 线路只绑定唯一虚拟设备，不接受实体、默认别名
   const mics=[line('A'),line('B'),line('A','default')]
   assert.equal(exactInput(mics,'A'),'A')
   assert.equal(exactInput(mics,'B'),'B')
+  const modernB={...line('B'),label:'Voicemeeter Out B2 (VB-Audio Voicemeeter VAIO)'}
+  assert.equal(exactInput([line('A'),modernB],'B'),'B')
+  assert.throws(()=>exactInput([modernB,{...modernB,deviceId:'other'}],'B'))
+  assert.throws(()=>exactInput([{...modernB,label:'Voicemeeter Out B3 (VB-Audio Voicemeeter VAIO)'}],'B'))
+  assert.throws(()=>exactInput([{...modernB,deviceId:'default'}],'B'))
   for (const list of [[],[line('B')],[line('A','default')],[line('A','')],[line('A'),line('A','copy')],
     [{...line('A'),label:'麦克风 (Realtek)'}],[{...line('A'),kind:'audiooutput'}]])
     assert.throws(()=>exactInput(list,'A'))

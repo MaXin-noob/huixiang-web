@@ -1,12 +1,10 @@
 import { spawn } from 'node:child_process';
-import { existsSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { voiceHostPath } from './host.mjs';
 import { selectRoleEndpoints } from './devices.mjs';
 import { splitHostLine } from './host-protocol.mjs';
 import { readWavFile } from './wav.mjs';
 
-const HOST_SCRIPT = fileURLToPath(new URL('./winmm-host.ps1', import.meta.url));
 const INSPECT_TIMEOUT_MS = 15_000;
 
 function abortError() {
@@ -19,12 +17,6 @@ function timeoutError(message) {
   const error = new Error(message);
   error.name = 'TimeoutError';
   return error;
-}
-
-function powershellPath() {
-  const root = process.env.SystemRoot || process.env.windir || 'C:\\Windows';
-  const builtIn = path.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  return existsSync(builtIn) ? builtIn : 'powershell.exe';
 }
 
 function parsePayload(stdout) {
@@ -53,17 +45,8 @@ function runWinmmHost(action, extraArgs, { signal, timeoutMs, onStart }) {
       return;
     }
 
-    const args = [
-      '-NoLogo',
-      '-NoProfile',
-      '-NonInteractive',
-      '-File',
-      HOST_SCRIPT,
-      '-Action',
-      action,
-      ...extraArgs,
-    ];
-    const child = spawn(powershellPath(), args, {
+    const args = [action, ...extraArgs];
+    const child = spawn(voiceHostPath(), args, {
       windowsHide: true,
       stdio: ['ignore', 'pipe', 'pipe'],
     });
@@ -165,7 +148,7 @@ function runWinmmHost(action, extraArgs, { signal, timeoutMs, onStart }) {
         const payload = parsePayload(payloadText);
         if (!payload) {
           const detail = stderr.trim() || stdout.trim() || `退出码 ${code}`;
-          reject(new Error(`WinMM 辅助脚本失败：${detail}`));
+          reject(new Error(`WinMM .NET 工具失败：${detail}`));
           return;
         }
         resolve({ code, payload, stderr });

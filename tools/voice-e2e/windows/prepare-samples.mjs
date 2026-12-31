@@ -21,7 +21,7 @@ import {
   WAV_FORMAT,
 } from './wav.mjs';
 
-const SAPI_SCRIPT = fileURLToPath(new URL('./sapi-synth.ps1', import.meta.url));
+import { voiceHostPath } from './host.mjs';
 const MIN_SAMPLES = WAV_FORMAT.sampleRate;
 const MAX_SAMPLES = WAV_FORMAT.sampleRate * 5;
 
@@ -198,11 +198,6 @@ function pitchResample(samples, pitchFactor) {
   return output;
 }
 
-function powershellPath() {
-  const root = process.env.SystemRoot || process.env.windir || 'C:\\Windows';
-  return path.join(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-}
-
 function parseJsonOutput(stdout, stderr, code) {
   const text = stdout.trim();
   if (text) {
@@ -219,23 +214,14 @@ function parseJsonOutput(stdout, stderr, code) {
       }
     }
   }
-  throw new Error(stderr.trim() || `SAPI 辅助脚本失败，退出码 ${code}`);
+  throw new Error(stderr.trim() || `SAPI .NET 工具失败，退出码 ${code}`);
 }
 
 function runSapi(action, extraArgs = []) {
   return new Promise((resolve, reject) => {
     const child = spawn(
-      powershellPath(),
-      [
-        '-NoLogo',
-        '-NoProfile',
-        '-NonInteractive',
-        '-File',
-        SAPI_SCRIPT,
-        '-Action',
-        action,
-        ...extraArgs,
-      ],
+      voiceHostPath(),
+      [action, ...extraArgs],
       { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] },
     );
     let stdout = '';

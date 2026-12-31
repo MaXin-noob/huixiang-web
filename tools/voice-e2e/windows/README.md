@@ -48,15 +48,15 @@ const timing = await playWav('A', 'E:\\absolute\\A1.wav', {
 - `WinMM` 辅助进程在 `waveOutWrite` 成功时立即向标准输出写入单行启动标记并刷新，Node 收到后同步调用 `onStart(startedAt)`。该回调发生在播放尚未结束时，可用于开麦后的中途操作。`onStart` 仅接收一次启动事件，其同步异常会终止子进程并拒绝本次播放；不会等待 Promise 返回值。
 - `signal` 中止时终止辅助进程并拒绝为 `AbortError`；Windows 随进程关闭释放播放句柄，不返回正常结束时间。
 - 脚本自带超时。超时或异常时停止并关闭 `waveOut` 句柄，然后拒绝 Promise。
-- 启动 PowerShell 时不传执行策略绕过参数，遵循系统当前执行策略；策略拒绝本地脚本时播放直接失败。
+- .NET 8 SDK 首次调用时构建 VoiceHost.exe；直接运行编译后的工具，仍遵守系统权限，不更改执行策略。
 
 ### 时间边界
 
-`startedAt` 是 `waveOutWrite` 调用前一刻的本地系统墙钟毫秒数，与 `Date.now()` 同一量纲。`endedAt` 是轮询观察到 `WHDR_DONE` 后的时刻，轮询间隔约 5 ms。驱动真正开始出声可能略晚于 `startedAt`，硬件尾部排空也可能略晚于 `endedAt`，因此两端都是估计边界，且系统对时跳变会影响差值。它们不包含 PowerShell 进程启动时间。
+`startedAt` 是 `waveOutWrite` 调用前一刻的本地系统墙钟毫秒数，与 `Date.now()` 同一量纲。`endedAt` 是轮询观察到 `WHDR_DONE` 后的时刻，轮询间隔约 5 ms。驱动真正开始出声可能略晚于 `startedAt`，硬件尾部排空也可能略晚于 `endedAt`，因此两端都是估计边界，且系统对时跳变会影响差值。它们不包含 .NET 辅助进程启动时间。
 
 ## 样本准备（可选）
 
-本轮不生成任何语音，也不把样本写入仓库。需要时由用户单独执行：
+辅助工具不自动生成语音，也不把样本写入仓库。需要时经用户授权执行：
 
 ```powershell
 node tools/voice-e2e/windows/prepare-samples.mjs --output E:\path\to\voice-samples
@@ -78,10 +78,12 @@ node tools/voice-e2e/windows/prepare-samples.mjs --output E:\path\to\voice-sampl
 
 ## 限制与安全边界
 
-- 只支持 Windows PowerShell 5.1 提供的 WinMM P/Invoke；不依赖第三方 Node 包。
-- 两个 `.ps1` 辅助脚本保持纯 ASCII，中文文本只经 UTF-8 JSON 传入、UTF-8 标准输出返回。若以后在脚本内加入非 ASCII 字面量，必须保存为带 UTF-8 BOM 的文件，避免 PowerShell 5.1 按 ANSI 解码。
+- 只支持 Windows 和 .NET 8 SDK，使用 WinMM P/Invoke 与本地 SAPI COM；不依赖第三方 Node 或 NuGet 包。
+- C# 源码位于 `host/`，使用 UTF-8 JSON 传入、UTF-8 标准输出返回；bin/obj 为本机编译产物。
 - 只按 Voicemeeter 播放端点名称识别线路。不验证 Voicemeeter 内部的 B1/B2 路由、增益、采样率或静音状态，这部分仍需在线路核验中检查。
 - WinMM 设备名最长 31 个字符，因此匹配以稳定的名称前缀为准。
 - 同一角色不要并发启动多个 WAV；本模块支持的是 A、B 双路并发，不负责同一端点上的排队或混音。
 - `playWav` 不改变音量、默认设备或混音器配置，也不读取麦克风。实体声卡、桌面声音及其他应用是否混入，必须由独立隔离检查确认。
 - 采样率固定为 48 kHz。Voicemeeter 或 Windows 是否在驱动层重采样，需要在真机验收时记录，不能由本模块推断。
+
+本地 SAPI 合成遇到错误（例如 0x80045040）时保留错误并停止合成；可使用已批准的本地 WAV 样本继续线路校准，不修改 Windows 注册表、语音配置或脚本执行策略。非语音校准信号不能代替中文句子验收。

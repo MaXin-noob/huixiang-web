@@ -25,3 +25,7 @@ Thumbs.db
 
 # 网关频道聊天历史（运行时落盘，含真实聊天数据）
 chat-history/
+
+# .NET voice test host (local build output)
+/tools/voice-e2e/windows/host/bin/
+/tools/voice-e2e/windows/host/obj/

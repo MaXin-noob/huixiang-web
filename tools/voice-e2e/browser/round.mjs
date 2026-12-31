@@ -21,7 +21,8 @@ export async function run(task,options) {
   process.once('SIGINT',stop)
   try {
     const refs = prepare(options)
-    const pages = {A:task.page('p1'),B:await task.newPage()}
+    const blank = (await task.tabs()).find(tab => tab.url === 'about:blank' && tab.openedBy === 'agent')
+    const pages = {A:blank ? task.page(blank.label) : await task.newPage(),B:await task.newPage()}
     session = createSession(options,pages,report,abort)
     await runSuite(options,session,report,abort,refs)
   } catch (e) {
