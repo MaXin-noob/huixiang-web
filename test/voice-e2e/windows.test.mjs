@@ -221,59 +221,19 @@ test('子进程启动标记可单独解析且不混入最终 JSON', () => {
   });
 });
 
-test('Windows 辅助脚本编码安全、无执行策略绕过且可离线解析编译', async () => {
-  const hostScriptPath = path.join(WINDOWS_DIR, 'winmm-host.ps1');
-  const sapiScriptPath = path.join(WINDOWS_DIR, 'sapi-synth.ps1');
-  const hostBytes = await readFile(hostScriptPath);
-  const sapiBytes = await readFile(sapiScriptPath);
-  for (const bytes of [hostBytes, sapiBytes]) {
-    const hasNonAscii = bytes.some((byte) => byte >= 0x80);
-    if (hasNonAscii) {
-      assert.deepEqual(Array.from(bytes.subarray(0, 3)), [0xef, 0xbb, 0xbf]);
-    }
-  }
-  const hostSource = hostBytes.toString('utf8').replace(/^\uFEFF/, '');
-  const sapiSource = sapiBytes.toString('utf8').replace(/^\uFEFF/, '');
+test('Windows .NET 工具保留播放协议、编译和参数保护', async () => {
+  const hostSource = await readFile(path.join(WINDOWS_DIR, 'host', 'WinMm.cs'), 'utf8');
   assert.ok(hostSource.includes('Console.Out.WriteLine("HUIXIANG_WAVE_STARTED " + result.startedAt);'));
   assert.ok(hostSource.includes('Console.Out.Flush();'));
-
-  const forbiddenPolicyFlag = ['-Execution', 'Policy'].join('');
-  for (const relative of ['index.mjs', 'prepare-samples.mjs', 'winmm-host.ps1', 'sapi-synth.ps1']) {
+  assert.ok(hostSource.includes('IsAllowedEndpointName(actualName)'));
+  for (const relative of ['host.mjs', 'index.mjs', 'prepare-samples.mjs']) {
     const source = await readFile(path.join(WINDOWS_DIR, relative), 'utf8');
-    assert.equal(source.toLowerCase().includes(forbiddenPolicyFlag.toLowerCase()), false);
+    assert.equal(/powershell|ExecutionPolicy/i.test(source), false);
   }
-
-  const csharpMatch = hostSource.match(/Add-Type -TypeDefinition @'\r?\n([\s\S]*?)\r?\n'@/);
-  assert.ok(csharpMatch, '未找到 WinMM C# 源码块');
-
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), 'huixiang-windows-ps-'));
-  const csharpFile = path.join(tempDir, 'winmm-host.cs');
-  try {
-    await writeFile(csharpFile, csharpMatch[1], 'utf8');
-    const quote = (value) => `'${value.replaceAll("'", "''")}'`;
-    const command = [
-      `Add-Type -Path ${quote(csharpFile)}`,
-      '$tokens = $null',
-      '$errors = $null',
-      `[void][System.Management.Automation.Language.Parser]::ParseFile(${quote(hostScriptPath)}, [ref]$tokens, [ref]$errors)`,
-      'if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_.Message }; exit 1 }',
-      `[void][System.Management.Automation.Language.Parser]::ParseFile(${quote(sapiScriptPath)}, [ref]$tokens, [ref]$errors)`,
-      'if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Error $_.Message }; exit 1 }',
-    ].join('; ');
-    const powershell = path.join(
-      process.env.SystemRoot || 'C:\\Windows',
-      'System32',
-      'WindowsPowerShell',
-      'v1.0',
-      'powershell.exe',
-    );
-    await execFileAsync(
-      powershell,
-      ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', command],
-      { encoding: 'utf8', windowsHide: true },
-    );
-  } finally {
-    await unlink(csharpFile);
-    await rmdir(tempDir);
-  }
+  if (process.platform !== 'win32') return;
+  const { voiceHostPath } = await import('../../tools/voice-e2e/windows/host.mjs');
+  const exe = voiceHostPath();
+  await assert.rejects(execFileAsync(exe, ['play', '-DeviceId', '-1', '-ExpectedName', 'invalid',
+    '-File', 'never-read.wav', '-DurationMs', '0'], { encoding: 'utf8', windowsHide: true }),
+  error => JSON.parse(error.stdout).ok === false);
 });

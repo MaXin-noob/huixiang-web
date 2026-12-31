@@ -21,7 +21,7 @@ export function exactInput(devices, role) {
   // Modern Banana Out B1/B2 and the corresponding legacy VAIO/AUX recording endpoints.
   const pattern = role === 'A'
     ? /^Voicemeeter (?:Out B1|Output)(?: \(VB-Audio VoiceMeeter VAIO\))?$/i
-    : /^Voicemeeter (?:Out B2|AUX Output)(?: \(VB-Audio VoiceMeeter AUX VAIO\))?$/i
+    : /^Voicemeeter (?:Out B2(?: \(VB-Audio VoiceMeeter (?:AUX )?VAIO\))?|AUX Output(?: \(VB-Audio VoiceMeeter AUX VAIO\))?)$/i
   const found = devices.filter(d => d.kind === 'audioinput' && pattern.test(d.label.trim()) &&
     d.deviceId && !['default', 'communications'].includes(d.deviceId))
   if (found.length !== 1) throw Error('不能唯一识别虚拟麦克风 ' + role)
