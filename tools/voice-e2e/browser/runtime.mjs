@@ -12,8 +12,8 @@ let recording = false
 let sequence = 0
 let chunks = [], events = []
 let audioStart, recordStart, lastFrame
-const counts = { frames:0, gate:0, sent:0, empty:0, received:0, decoded:0, rendered:0, suppressed:0, lamp:0 }
-let mutedAt, lastGate, lastSent, lastDecoded, lastMode
+const counts = { frames:0, gate:0, sent:0, empty:0, received:0, decoded:0, scheduled:0, played:0, skipped:0, rendered:0, suppressed:0, lamp:0 }
+let mutedAt, lastGate, lastSent, lastDecoded, lastScheduled, lastMode
 const now = () => performance.timeOrigin + performance.now()
 const active = () => !fatal && !stopped && now() < lease && now() < config.deadline
 
@@ -196,10 +196,18 @@ export const probe = {
   },
   decoded(id) {
     if (bound?.peer !== id) return
-    if (lastDecoded == null) note('first-scheduled')
+    if (lastDecoded == null) note('first-decoded')
     lastDecoded = now()
     counts.decoded++
   },
+  scheduled(id) {
+    if (bound?.peer !== id) return
+    if (lastScheduled == null) note('first-scheduled')
+    lastScheduled = now()
+    counts.scheduled++
+  },
+  played(id) { if (bound?.peer === id) counts.played++ },
+  skipped(id, n) { if (bound?.peer === id && n > 0) counts.skipped += n },
   mute() {
     mutedAt = { at:now(), sent:counts.sent, suppressed:counts.suppressed }
     note('mute', mutedAt)
@@ -287,7 +295,7 @@ async function command({op,value}) {
       if (recording || (!calibration && !checkBound())) throw Error('不可开始取样')
       chunks = []
       audioStart = Math.floor((calibration ?? player).currentTime * 48000)
-      recordStart = lastFrame = lastSent = lastDecoded = null
+      recordStart = lastFrame = lastSent = lastDecoded = lastScheduled = null
       recording = true
       return snapshot()
     case 'end': {

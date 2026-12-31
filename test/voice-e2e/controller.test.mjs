@@ -104,6 +104,7 @@ test('S28 仅专用开发环境加载探针，检查采集、静音、接收和�
   assert.match(code['gateway.ts'],/hx\.connect\(opts\)/)
   assert.match(code['ServerHome.tsx'],/data-channel-id/)
   assert.match(code['player.ts'],/hx\.gain/)
+  for (const method of ['receive','decoded','scheduled','played','skipped']) assert.ok(code['player.ts'].includes('hx.'+method+'('))
   assert.match(code['context.ts'],/hx\.context/)
   const normal = JSON.parse(readFileSync(join(root,'package.json'),'utf8')).scripts
   for (const cmd of ['dev','build','lint','test:voice:offline']) assert.doesNotMatch(normal[cmd],/voice-e2e\/run|voice:e2e/)
@@ -198,11 +199,13 @@ test('S04/S07/S24/S26 浏览器本地保护到期或成员变更后禁止发包�
     const track={readyState:'live',stop(){this.readyState='ended'}}
     const env={checkTarget,exactInput,pair,window:{removeEventListener(){}},performance:{timeOrigin:0,now:()=>env.time},
       time:1,clearInterval(){},track,state,config}
-    vm.runInNewContext(runtime+'\n;globalThis.initForOffline=()=>{ config=globalThis.config; role="A"; lease=12; tracks.add(track); input=track; permitted=true; app={state:()=>state,disconnect(){}}; bound=current();return probe }',env)
+    vm.runInNewContext(runtime+'\n;globalThis.countsForOffline=()=>({...counts});globalThis.initForOffline=()=>{ config=globalThis.config; role="A"; lease=12; tracks.add(track); input=track; permitted=true; app={state:()=>state,disconnect(){}}; bound=current();return probe }',env)
     const p=env.initForOffline()
     assert.ok(p.allow())
     assert.ok(p.receive(2,100))
     assert.ok(!p.receive(99,100))
+    p.decoded(2);p.scheduled(2);p.scheduled(2);p.played(2);p.skipped(2,3);p.skipped(99,20);p.decoded(99)
+    const observed=env.countsForOffline();assert.equal(observed.decoded,1);assert.equal(observed.scheduled,2);assert.equal(observed.played,1);assert.equal(observed.skipped,3)
     if (reason==='lease') env.time=13
     else if (reason==='third') p.state({...state,tree:[{...room,clients:[...clients,{id:99}]}]})
     else assert.throws(()=>p.unavailable(Error('device missing')))
