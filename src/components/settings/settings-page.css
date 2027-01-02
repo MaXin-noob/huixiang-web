@@ -32,6 +32,11 @@
   box-sizing: border-box;
 }
 
+.us-settings-page .semi-button,
+.us-settings-page .us-settings-nav-item {
+  border-radius: 8px;
+}
+
 .us-settings-close.semi-button {
   display: inline-flex;
   align-items: center;
@@ -41,7 +46,6 @@
   height: 36px;
   padding: 0;
   border: 0;
-  border-radius: 50%;
   background: transparent;
   color: var(--us-text-2);
   transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
@@ -108,7 +112,6 @@
   height: 36px;
   padding: 0 12px;
   border: 0;
-  border-radius: 8px;
   background: transparent;
   color: #5c6a7a;
   font-family: inherit;
@@ -215,7 +218,8 @@
 }
 
 /* .sh-shell button 把内边距清零了；这里恢复设置行里保存按钮的宽度与横向内边距，保持可用/禁用态一致 */
-.us-row > .semi-button {
+.us-row > .semi-button,
+.us-avatar-row .sh-avatar-actions > .semi-button {
   flex: 0 0 auto;
   min-width: 72px;
   padding: 0 16px;
