@@ -606,11 +606,7 @@ export default function ConnectPage(props: Props) {
   );
 
   // 构建期直连配置的说明；配置非法时明确告诉用户已回退普通流程。
-  const directNotice = DIRECT_SERVER ? (
-    <div className="login-hint" role="status">
-      已通过 VITE_DIRECT_SERVER 预设服务器：{DIRECT_SERVER.host}
-    </div>
-  ) : DIRECT_SERVER_INVALID ? (
+  const directNotice = DIRECT_SERVER_INVALID ? (
     <div className="field-error" role="alert">
       VITE_DIRECT_SERVER 的地址无法识别（{DIRECT_SERVER_RAW}），已按普通流程处理，请检查后重新构建。
     </div>

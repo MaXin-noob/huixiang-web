@@ -1,6 +1,11 @@
 /** 正式 Web 发布记录，新版本放在最前面；未单独编号的历史更新合并到 0.1.0。 */
 export const WEB_RELEASE_NOTES = [
   {
+    version: '0.1.5',
+    date: '2027-01-03',
+    changes: ['隐藏登录页的预设服务器提示，保留自动进服功能。'],
+  },
+  {
     version: '0.1.4',
     date: '2027-01-03',
     changes: [
