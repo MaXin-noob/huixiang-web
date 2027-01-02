@@ -20,7 +20,7 @@
 ## 源码依据与版本差异
 
 - `src/components/ConnectPage.tsx` 在 `main` 与 RNNoise 工作区一致。登录页签为 `role:tab[name="游客登录"]`，游客昵称是 `#nick`，地址是 `#addr`，提交按钮文案是「以游客身份进入」，协议位于 `.login-agree input[type="checkbox"]`。
-- `main` 和 RNNoise 的 `ServerHome.tsx` 都保留 `.sh-chan`、`.sh-me-actions` 与开关麦 `aria-label`。RNNoise 只增加麦克风状态展示和设置项，没有改变这些选择器。
+- `main` 和 RNNoise 的 页面仍保留（频道节点在 ChannelItem，语音控制在 VoiceControls） `.sh-chan`、`.sh-me-actions` 与开关麦 `aria-label`。RNNoise 只增加麦克风状态展示和设置项，没有改变这些选择器。
 - RNNoise 的 PTT 键盘监听在设置页或服务器设置页打开时不激活，焦点位于按钮或输入控件时也会跳过按下，且只接受 `e.code === "Space"` 的非重复按下。本层在按下前主动失焦以避开该差异，但不代替控制器判断当前模式。
 - 专用 Vite 测试构建为频道按钮附加 `data-channel-id={channel.id}`。正式页面没有该测试属性时，`join` 会明确报找不到频道，不会猜测 DOM 顺序或读取 React 内部字段。
 
