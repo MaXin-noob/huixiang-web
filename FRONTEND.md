@@ -22,7 +22,15 @@ pnpm run build       # tsc 类型检查 + 打包到 dist/
 ```
 src/
   main.tsx                 入口（生产构建下注册 Service Worker）
-  App.tsx                  连接生命周期、账号/语音/串流状态、聊天历史、对外回调
+  App.tsx                  六个业务 Hook 组合、事件分派、页面切换
+  hooks/
+    contracts.ts           GatewayHandlers 业务分派契约
+    useGateway.ts          WebSocket、服务器快照、频道和成员操作、连接意图
+    useRecovery.ts         Recovery 实例、断线恢复及浏览器恢复事件
+    useVoice.ts            采集、播放、降噪、设备、增益、PTT 与资源释放
+    useChatHistory.ts      频道/私聊、历史分页、通知和戳一戳
+    useAccount.ts          账号、云书签、好友、云聊天
+    useStream.ts           串流与直播生命周期、深链
   protocol.ts              网关协议类型、本地存储、频道树工具
   gateway.ts               WebSocket 封装（含口令认证、账号/书签/好友消息）
   account.ts               账号错误码、头像裁切与 HTTP 上传/删除
@@ -57,18 +65,23 @@ src/
       rnnoise.wasm         受控二进制资产（14,801,219 字节，摘要见清单）
   components/
     ConnectPage.tsx        登录 / 游客连接：地址、昵称、密码、口令、最近连接；云书签
-    ServerHome.tsx         服务器页：频道列表、成员、聊天、控制条、文件/好友抽屉、设置
-    StreamPanel.tsx        串流画面与工具条（全屏、静音）
-    FilesPanel.tsx         频道文件区（右侧抽屉：浏览、下载、上传、新建文件夹、改名、删除）
-    FriendsPanel.tsx       好友与云聊天（右侧抽屉）
-    UserCard.tsx           成员资料卡（UID/频道/身份组/客户端/地区/状态、单人音量）
-    UserAvatar.tsx         圆形头像：多地址逐级回退，最后是首字母
-    VolumePopover.tsx      音量滑块
-    AwayPopover.tsx        暂离设置与离开留言
-    ChannelIcon.tsx        频道图标
-    PeekGuard.tsx          登录页「捂眼」动画
-    PresenceToasts.tsx     右下角成员进出提示（aria-live）
+    ServerHome.tsx         页面布局、移动端导航、弹窗协调
+    serverHomeProps.ts     server/channel/voice/chat/files/account/stream/recovery 分组 Props
+    channel/              ChannelRail、ChannelTree、ChannelItem、MemberRow、频道/成员弹窗、ServerInfo、ServerEvents、ShareDialog、UserCard
+    chat/                 ChatPanel、ChatHeader、MessageList、MessageItem、ChatComposer、EmojiPicker、ChatAttachment、FriendsPanel
+    files/                FilesPanel、useTransferSignal（会话切换取消传输）
+    voice/                VoiceControls、VolumePopover、AwayPopover、LatencyChart、MicTestPanel、StreamPanel、LiveConfirmDialog
+    settings/             SettingsPage、ClientSettingsSection、ServerSettingsDialog、设置态 Hook
+    MemberAvatar.tsx      服务器内成员头像（含直播态）
+    UserAvatar.tsx        圆形头像：多地址逐级回退，最后是首字母
+    PeekGuard.tsx         登录页「捂眼」动画
 ```
+
+### 核心模块协作
+
+App 在顶层先初始化 Gateway、Recovery 和账户的状态，再装配六个业务 Hook。每项状态仍只有一个所有者。类型化回调引用由 App 的 layout effect 更新，网关的普通 effect 在回调就绪后开始连接；账号、语音、聊天、直播事件分派给对应模块。服务器快照的 ref/React 状态统一通过 commitState 提交（清理过程中有意分开的更新顺序保持原样）。
+
+ServerHome 只组合功能区域；聊天草稿和上传在 ChatComposer，滚动、尺寸观察与清理在 MessageList，浏览器键盘 PTT 在 VoiceControls，频道和设置操作在各自目录。保留原 CSS 类、DOM 层级、存储 key 和通信协议；不改变现有音频处理算法。测试探针依赖的源码锚点迁移到 useVoice 与 ChannelItem。
 
 ## 语音是怎么走的
 
@@ -121,7 +134,7 @@ AI 降噪（RNNoise）：媒体源 → rnnoise-worklet →（输入 Gain）→ c
 - 选择存在 `huixiang.micMode`。自动模式要一直听，所以 worklet 不会静音，只是不编码。
 - 头像点亮的门槛是另一个常量 `TALK_LEVEL = 0.045`，只管显示，跟发不发无关。
 
-> 可在服务器设置界面选择说话方式。`App.tsx` 提供 `onMicMode` 和 `onPttHold` 回调。
+> 可在服务器设置界面选择说话方式。`useVoice.ts` 提供说话模式和 PTT 回调，App 负责组合。
 
 ## 浏览器要求
 

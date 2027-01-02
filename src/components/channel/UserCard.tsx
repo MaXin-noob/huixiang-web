@@ -1,7 +1,7 @@
 import { Button, Slider } from '@douyinfe/semi-ui';
-import type { Member, PersonDetails } from '../protocol';
-import { avatarSources } from '../ui';
-import UserAvatar from './UserAvatar';
+import type { Member, PersonDetails } from '../../protocol';
+import { avatarSources } from '../../ui';
+import UserAvatar from '../UserAvatar';
 
 /** client_user_tag 可能是官方签名 JSON；只取其中公开的 tag 文本，取不到就按原文显示。 */
 function parseUserTag(raw?: string): string {

@@ -144,7 +144,7 @@ huixiang-web/
 │  ├─ components/            页面与交互组件（连接页、服务器页、文件、好友、串流等）
 │  ├─ audio/                 语音采集、降噪、解码、播放与提示音
 │  │  └─ rnnoise/            RNNoise 运行时：清单、加载校验、探测、Worklet 与 wasm 资产
-│  ├─ App.tsx                应用根组件：连接生命周期、账号、语音与串流状态
+│  ├─ App.tsx                应用根组件：六个业务 Hook 组合、页面切换
 │  ├─ gateway.ts             与回响网关的 WebSocket 通信
 │  ├─ protocol.ts            前后端消息类型、本地存储、频道树工具
 │  ├─ stream.ts              屏幕共享（WebRTC）

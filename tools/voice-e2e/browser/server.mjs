@@ -7,31 +7,33 @@ const runtime = 'virtual:hx-probe'
 const policy = 'virtual:hx-policy'
 const hooks = {
   'App.tsx': [
-    ['const ownTalking =', (rn) => `
+    ['const connected =', (rn) => `
     hx.bind({
-      state: () => stateRef.current, player: () => playerRef.current,
+      state: () => gatewayState.stateRef.current, player: () => voice.playerRef.current,
       disconnect: () => {
         disconnect()
-        gatewayRef.current?.close()
-        gatewayRef.current = null
-        playerRef.current?.close()
-        playerRef.current = null
+        gatewayState.gatewayRef.current?.close()
+        gatewayState.gatewayRef.current = null
+        voice.playerRef.current?.close()
+        voice.playerRef.current = null
       },
       mic: micOn, mode: micMode, ptt: pttHeld, processing: micProcessing,
       setMode: setMicMode, talking: voiceTalking, recovering: recovery.active,
-      volume: (id, v) => changeMemberVolume(findChannel(stateRef.current.tree, stateRef.current.ownChannel).clients.find(m=>m.id===id), v),
+      volume: (id, v) => changeMemberVolume(findChannel(gatewayState.stateRef.current.tree, gatewayState.stateRef.current.ownChannel).clients.find(m=>m.id===id), v),
       keepMuted: () => recovery.mute(),
-      drop: () => gatewayRef.current?.ws?.close(4001, 'controlled-test'),
+      drop: () => gatewayState.gatewayRef.current?.ws?.close(4001, 'controlled-test'),
       auto: enabled => { setAutoMicEnabled(enabled); setRestoreMicState(enabled) },
       status: ${rn ? 'micStatus' : 'null'},
       setNoise: mode => ${rn
-        ? 'changeMicProcessing({...micProcessingRef.current, noiseMode: mode})'
+        ? 'changeMicProcessing({...voice.micProcessingRef.current, noiseMode: mode})'
         : "changeMicProcessing('noiseSuppression', mode === 'native')"}
     })
-    const ownTalking =`],
+    const connected =`],
+  ],
+  'hooks/useVoice.ts': [
     ['const toggleInput = useCallback(async () => {', 'const toggleInput = useCallback(async () => { if (micRef.current) hx.mute();'],
   ],
-  'components/ServerHome.tsx': [
+  'components/channel/ChannelItem.tsx': [
     ['className={`sh-chan${selected', 'data-channel-id={channel.id} className={`sh-chan${selected'],
   ],
   'gateway.ts': [
@@ -73,7 +75,7 @@ export function instruments(root) {
     const file = normalizePath(resolve(root,'src',key))
     const original = readFileSync(file,'utf8')
     let text = original.replaceAll('\r\n','\n')
-    if (rn && key === 'App.tsx') {
+    if (rn && key === 'hooks/useVoice.ts') {
       const asset = 'rnnoiseAssetSpec(rnnoiseWasmUrl)'
       if (text.split(asset).length !== 2) throw Error('RNNoise 模型观察点不匹配')
       text = text.replace(asset,"rnnoiseAssetSpec(hx.modelUnavailable ? '/__missing.wasm' : rnnoiseWasmUrl)")
@@ -85,7 +87,7 @@ export function instruments(root) {
       if (text.split(anchor).length !== 2) throw Error('测试观察点不匹配 ' + key + ' / ' + anchor)
       text = text.replace(anchor, typeof change === 'function' ? change(rn) : change)
     }
-    transformed.set(file, {original, text: 'import {probe as hx} from "virtual:hx-probe";\n' + text})
+    transformed.set(file, {original, text: 'import {probe as hx} from "virtual:hx-probe";\n' + (key === 'App.tsx' ? 'import {findChannel} from "./protocol";\n' : '') + text})
   }
   return {rn,transformed}
 }
@@ -110,7 +112,7 @@ export function plugin(root) {
         if (match.original !== code) throw Error('待测源码已变化，请重新运行')
         return match.text
       }
-      if (file.endsWith('/src/components/MicTestPanel.tsx') || file.endsWith('/src/audio/devices.ts')) {
+      if (file.endsWith('/src/components/voice/MicTestPanel.tsx') || file.endsWith('/src/audio/devices.ts')) {
         // Never allow a settings preview to request a default microphone on the test origin.
         return code.replaceAll('md.getUserMedia(', '(() => Promise.reject(Error("测试页禁止试听")))(')
       }

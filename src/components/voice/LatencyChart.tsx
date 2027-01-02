@@ -1,4 +1,4 @@
-import type { PingPoint } from '../pingStats';
+import type { PingPoint } from '../../pingStats';
 
 // 与 .sh-lat-panel 的 264px 宽度对齐，避免 SVG 缩放后刻度字过小。
 const WIDTH = 264;

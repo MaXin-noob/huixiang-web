@@ -9,9 +9,9 @@ import type {
   ContactsMessage,
   Friend,
   Member,
-} from '../protocol';
-import { avatarSources } from '../ui';
-import { gatewayUrl } from '../gatewayOrigin';
+} from '../../protocol';
+import { avatarSources } from '../../ui';
+import { gatewayUrl } from '../../gatewayOrigin';
 import './friends-wechat.css';
 
 interface Props {

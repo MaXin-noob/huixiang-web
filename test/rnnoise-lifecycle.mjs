@@ -159,7 +159,7 @@ test('L05 60 秒恢复期限沿用 recovery 模块（原有用例见 recovery.mj
 });
 
 test('L06 试听面板不引用网关/编码发送路径，只走本地分析', () => {
-  const src = readFileSync(new URL('../src/components/MicTestPanel.tsx', import.meta.url), 'utf8');
+  const src = readFileSync(new URL('../src/components/voice/MicTestPanel.tsx', import.meta.url), 'utf8');
   assert.equal(/from ['"].*gateway/.test(src), false);
   assert.equal(/\.voice\(/.test(src), false);
   assert.equal(/new MicSender/.test(src), false);
@@ -223,37 +223,38 @@ test('L07-R04 non-processor errors stop without native fallback', () => {
   }
 });
 
-/* App orchestration fixture: execute the actual callback expressions from App.tsx
+/* App orchestration fixture: execute the actual callback expressions from useVoice/useGateway
  * with controlled media/gateway substitutes. No browser or production fault hook. */
-const appSource = ts.createSourceFile('App.tsx', readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+const sources = ['useVoice.ts', 'useGateway.ts'].map(name => ts.createSourceFile(name, readFileSync(new URL('../src/hooks/' + name, import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS));
 
 function appCallback(name, bindings) {
   let expression;
   function visit(node) {
-    if (ts.isVariableDeclaration(node) && node.name.getText(appSource) === name &&
+    if (ts.isVariableDeclaration(node) && node.name.getText(node.getSourceFile()) === name &&
       node.initializer && ts.isCallExpression(node.initializer)) {
       expression = node.initializer.arguments[0];
     }
     ts.forEachChild(node, visit);
   }
-  visit(appSource);
+  sources.forEach(visit);
   assert.ok(expression, 'Missing production callback: ' + name);
-  const js = ts.transpileModule('const callback = ' + expression.getText(appSource) + ';', {
+  const js = ts.transpileModule('const callback = ' + expression.getText(expression.getSourceFile()) + ';', {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
   }).outputText;
-  return new Function(...Object.keys(bindings), js + '\nreturn callback;')(...Object.values(bindings));
+  const runtimeBindings = { ...bindings, commitState: next => { bindings.stateRef.current = next; bindings.setState(next); } };
+  return new Function(...Object.keys(runtimeBindings), js + '\nreturn callback;')(...Object.values(runtimeBindings));
 }
 
 function hasAppCallback(name) {
   let found = false;
   function visit(node) {
-    if (ts.isVariableDeclaration(node) && node.name.getText(appSource) === name &&
+    if (ts.isVariableDeclaration(node) && node.name.getText(node.getSourceFile()) === name &&
       node.initializer && ts.isCallExpression(node.initializer)) {
       found = true;
     }
     ts.forEachChild(node, visit);
   }
-  visit(appSource);
+  sources.forEach(visit);
   return found;
 }
 
@@ -463,7 +464,7 @@ test('L07-R11 AI ordinary start and load failure retain original startup behavio
 });
 
 /*
- * 设备切换夹具：执行 App.tsx 中真实的 startMicAttempt/startMic/changeMicDevice，
+ * 设备切换夹具：执行 useVoice/useGateway 中真实的 startMicAttempt/startMic/changeMicDevice，
  * 以及后续场景使用的增益、扬声器、PTT 和闭麦回调。设备申请按设备与请求次序控制，
  * 模拟网关独立保存输入/输出静音并决定是否转发非空语音帧。
  */
@@ -1641,7 +1642,7 @@ test('MIC-S14 其他入口：首次失败、缺省设备回退、试听隔离和
   assert.equal(missingSaved.persistedDevice, '');
   assert.deepEqual(missingSaved.notices, ['已保存的麦克风不可用，已恢复系统默认']);
 
-  const previewSource = readFileSync(new URL('../src/components/MicTestPanel.tsx', import.meta.url), 'utf8');
+  const previewSource = readFileSync(new URL('../src/components/voice/MicTestPanel.tsx', import.meta.url), 'utf8');
   assert.equal(/from ['"].*gateway/.test(previewSource), false);
   assert.equal(/\.voice\(/.test(previewSource), false);
   assert.equal(/new MicSender/.test(previewSource), false);

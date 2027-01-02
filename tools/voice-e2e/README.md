@@ -66,3 +66,7 @@ pnpm run voice:e2e basic --samples=../.tmp/voice-samples --allow-virtual-mic --c
 ## 当前验证范围
 
 离线用例覆盖模型外的控制逻辑、.NET 辅助程序编译、端点选择、真实产品的恢复时限、合成信号分析和证据完整性。Windows 混音器内部接线、浏览器与虚拟驱动的实际行为、真实 Opus 通话、长测和退出后系统资源仍需单独授权验证。本工具默认场景仍为两个 Ego 页面；Windows 客户端 WebView2 的独立单向诊断、物理扬声器与麦克风不在默认场景内。
+
+### 本地重构回归夹具
+
+browser/refactor-fixture.mjs 脱离真实网关和物理设备：启动 Vite 后在两个 Ego 页面以 Page.addScriptToEvaluateOnNewDocument 注入 fixtureSource(1) / fixtureSource(2)，两个页面均访问同一个 localhost 来源。通过 BroadcastChannel 转发真实 Opus 帧；MediaStream 使用本地合成测试音，并将最终物理输出增益置零。读取 window.__reg 中的发送、接收、已排程采样峰值、采集与停止次数、错误信息；闭麦后验证非空帧计数不再增长。此夹具测试应用真实采集、编码、解码与页面交互，但不验证真实 TeamSpeak/UDP、物理设备、网络延迟或外部服务可用性。不会进入生产构建。

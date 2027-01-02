@@ -9,11 +9,11 @@ import {
   IconUser,
   IconVersionStroked,
 } from '@douyinfe/semi-icons';
-import { version as webVersion } from '../../package.json';
-import { WEB_RELEASE_NOTES } from '../release-notes';
-import { githubStatus, mapayStatus, unbindGithub, unbindMapay, type MapayProvider, type MapayStatus } from '../account';
-import { gatewayUrl } from '../gatewayOrigin';
-import { clientPlatformLabel, getHuiXiangClient } from '../clientEnv';
+import { version as webVersion } from '../../../package.json';
+import { WEB_RELEASE_NOTES } from '../../release-notes';
+import { githubStatus, mapayStatus, unbindGithub, unbindMapay, type MapayProvider, type MapayStatus } from '../../account';
+import { gatewayUrl } from '../../gatewayOrigin';
+import { clientPlatformLabel, getHuiXiangClient } from '../../clientEnv';
 import {
   DEFAULT_MIC_PROCESSING,
   POKE_TEXT_MAX,
@@ -23,16 +23,16 @@ import {
   type MicRuntimeStatus,
   type NoiseMode,
   type State,
-} from '../protocol';
-import { describeMicStatus } from '../audio/mic-processing';
+} from '../../protocol';
+import { describeMicStatus } from '../../audio/mic-processing';
 import {
   describeAudioDeviceError,
   enumerateAudioDevices,
   requestAudioPermission,
   type AudioDeviceOption,
-} from '../audio/devices';
+} from '../../audio/devices';
 import ClientSettingsSection from './ClientSettingsSection';
-import MicTestPanel from './MicTestPanel';
+import MicTestPanel from '../voice/MicTestPanel';
 import './settings-page.css';
 
 type CategoryKey = 'profile' | 'notify' | 'interact' | 'voice' | 'client' | 'version';

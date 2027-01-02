@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { IconVolume2 } from '@douyinfe/semi-icons';
-import { gatewayUrl } from '../gatewayOrigin';
+import { gatewayUrl } from '../../gatewayOrigin';
 
 /** TeamSpeak 内置图标（1..999）按 WebTS 的规则画成彩色盾牌。 */
 const BUILTIN: Record<number, string> = {
