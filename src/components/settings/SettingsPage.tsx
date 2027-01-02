@@ -43,7 +43,7 @@ const CATEGORIES: Array<{ key: CategoryKey; label: string; icon: ReactNode; desc
   { key: 'interact', label: '互动', icon: <IconComment size="small" />, description: '戳一戳文案' },
   { key: 'voice', label: '语音', icon: <IconMicrophone size="small" />, description: '说话方式' },
   { key: 'client', label: '客户端', icon: <IconDesktop size="small" />, description: '启动、窗口、浮窗与快捷键' },
-  { key: 'version', label: '版本', icon: <IconVersionStroked size="small" />, description: 'Web 与客户端版本' },
+  { key: 'version', label: '版本', icon: <IconVersionStroked size="small" />, description: 'Web、网关与客户端版本' },
 ];
 
 const NICKNAME_MAX = 30;
@@ -356,6 +356,19 @@ export default function SettingsPage(props: SettingsPageProps) {
     setMapayBusy('');
   };
   const client = getHuiXiangClient();
+  const [gatewayVersion, setGatewayVersion] = useState('读取中…');
+  useEffect(() => {
+    void fetch(gatewayUrl('/healthz'), { cache: 'no-store', signal: AbortSignal.timeout(5000) })
+      .then((response) => {
+        if (!response.ok) throw new Error('Gateway unavailable');
+        const version = response.headers.get('x-gateway-version');
+        const recorded = import.meta.env.VITE_GATEWAY_DEPLOYED_SHA;
+        setGatewayVersion(version
+          ? (/^[a-f0-9]{40}$/i.test(version) ? version.slice(0, 7) : version)
+          : recorded ? `${recorded}（部署记录）` : '网关未提供版本');
+      })
+      .catch(() => setGatewayVersion('暂时无法获取'));
+  }, []);
   const isClient = client !== null;
   const visibleCategories = isClient
     ? CATEGORIES
@@ -586,11 +599,11 @@ export default function SettingsPage(props: SettingsPageProps) {
                   {account.phase === 'signedIn' && (
                     <div className="sh-avatar-actions">
                       <input ref={avatarFileRef} type="file" accept="image/*" hidden onChange={onAvatarFile} />
-                      <Button size="small" disabled={avatarBusy} onClick={onPickAvatar}>
+                      <Button disabled={avatarBusy} onClick={onPickAvatar}>
                         {account.avatarUrl ? '更换头像' : '上传头像'}
                       </Button>
                       {account.avatarUrl && (
-                        <Button size="small" type="danger" disabled={avatarBusy} onClick={onRemoveAvatar}>
+                        <Button type="danger" disabled={avatarBusy} onClick={onRemoveAvatar}>
                           删除头像
                         </Button>
                       )}
@@ -1040,7 +1053,7 @@ export default function SettingsPage(props: SettingsPageProps) {
           <section id="us-cat-version" className="us-cat-block" data-category="version">
             <div className="us-category-head">
               <h3 className="us-category-title">版本</h3>
-              <p className="us-category-desc">查看当前 Web 与客户端版本；刷新页面可加载最新 Web 版本。</p>
+              <p className="us-category-desc">查看 Web、网关与客户端版本。刷新页面可加载最新 Web 版本。</p>
             </div>
             <div className="us-section">
               <div className="us-web-version-row us-version-row">
@@ -1070,6 +1083,12 @@ export default function SettingsPage(props: SettingsPageProps) {
                   >
                     刷新页面
                   </Button>
+                </div>
+              </div>
+              <div className="us-version-row">
+                <div className="us-version-info">
+                  <span className="us-version-label">网关版本</span>
+                  <span className="us-version-value">{gatewayVersion}</span>
                 </div>
               </div>
               <div className="us-version-row">

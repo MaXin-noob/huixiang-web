@@ -49,6 +49,7 @@ export default defineConfig({
     port: 5173,
     proxy: {
       '/ws': { target: `ws://${target}`, ws: true },
+      '/healthz': { target: `http://${target}` },
       '/auth': { target: `http://${target}` },
       // 文件的字节是 HTTP，不走 /ws：dev 下不代理就会打到 vite 自己，拿回一个 index.html
       '/files': { target: `http://${target}` },
