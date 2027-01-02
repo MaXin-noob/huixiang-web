@@ -1,7 +1,7 @@
-import { useTransferSignal } from '../useTransferSignal';
+import { useTransferSignal } from './useTransferSignal';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Button, Input, Modal, SideSheet, Upload } from '@douyinfe/semi-ui';
-import { showError } from '../feedback';
+import { showError } from '../../feedback';
 import {
   IconChevronRight,
   IconDelete,
@@ -13,7 +13,7 @@ import {
   IconRefresh,
   IconUpload,
 } from '@douyinfe/semi-icons';
-import type { FileEntry, FilesMessage } from '../protocol';
+import type { FileEntry, FilesMessage } from '../../protocol';
 import {
   deleteFile,
   downloadFile,
@@ -24,8 +24,8 @@ import {
   saveBlob,
   uploadFile,
   type FileOpError,
-} from '../files';
-import { toAsciiUploadName } from '../uploadName';
+} from '../../files';
+import { toAsciiUploadName } from '../../uploadName';
 
 interface Props {
   open: boolean;

@@ -1,12 +1,12 @@
-import { useTransferSignal } from '../useTransferSignal';
+import { useTransferSignal } from '../files/useTransferSignal';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from '@douyinfe/semi-ui';
-import { showError } from '../feedback';
+import { showError } from '../../feedback';
 import { IconClose, IconDownload, IconFile } from '@douyinfe/semi-icons';
-import { downloadFile, formatBytes, saveBlob } from '../files';
-import { getImageBlobCached, imageCacheKey } from '../imageCache';
-import type { ChatAttachmentInfo } from '../chatAttach';
+import { downloadFile, formatBytes, saveBlob } from '../../files';
+import { getImageBlobCached, imageCacheKey } from '../../imageCache';
+import type { ChatAttachmentInfo } from '../../chatAttach';
 
 interface Props {
   att: ChatAttachmentInfo;

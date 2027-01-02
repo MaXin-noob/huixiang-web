@@ -77,7 +77,7 @@ import {
 } from './audio/mic-processing.ts';
 import ConnectPage from './components/ConnectPage';
 import ServerHome from './components/ServerHome';
-import PresenceToasts, { type PresenceNotice } from './components/PresenceToasts';
+import PresenceToasts, { type PresenceNotice } from './components/channel/PresenceToasts';
 
 const MAX_CHAT = 300;
 

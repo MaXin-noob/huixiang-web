@@ -159,7 +159,7 @@ test('L05 60 秒恢复期限沿用 recovery 模块（原有用例见 recovery.mj
 });
 
 test('L06 试听面板不引用网关/编码发送路径，只走本地分析', () => {
-  const src = readFileSync(new URL('../src/components/MicTestPanel.tsx', import.meta.url), 'utf8');
+  const src = readFileSync(new URL('../src/components/voice/MicTestPanel.tsx', import.meta.url), 'utf8');
   assert.equal(/from ['"].*gateway/.test(src), false);
   assert.equal(/\.voice\(/.test(src), false);
   assert.equal(/new MicSender/.test(src), false);
@@ -1641,7 +1641,7 @@ test('MIC-S14 其他入口：首次失败、缺省设备回退、试听隔离和
   assert.equal(missingSaved.persistedDevice, '');
   assert.deepEqual(missingSaved.notices, ['已保存的麦克风不可用，已恢复系统默认']);
 
-  const previewSource = readFileSync(new URL('../src/components/MicTestPanel.tsx', import.meta.url), 'utf8');
+  const previewSource = readFileSync(new URL('../src/components/voice/MicTestPanel.tsx', import.meta.url), 'utf8');
   assert.equal(/from ['"].*gateway/.test(previewSource), false);
   assert.equal(/\.voice\(/.test(previewSource), false);
   assert.equal(/new MicSender/.test(previewSource), false);

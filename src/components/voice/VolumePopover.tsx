@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { Popover, Slider } from '@douyinfe/semi-ui';
-import { clampGain, gainPercent } from '../audio/gain';
+import { clampGain, gainPercent } from '../../audio/gain';
 
 interface Props {
   /** 无障碍名称（不再在弹层里显示标题文字）。 */

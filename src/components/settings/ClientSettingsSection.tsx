@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Input, Radio, RadioGroup, Select, Switch, Toast } from '@douyinfe/semi-ui';
-import { errorMessage, showError } from '../feedback';
-import { clientPlatformLabel, getHuiXiangClient } from '../clientEnv';
+import { errorMessage, showError } from '../../feedback';
+import { clientPlatformLabel, getHuiXiangClient } from '../../clientEnv';
 import {
   checkClientUpdate,
   cloneClientSettings,
@@ -16,7 +16,7 @@ import {
   type ClientShortcutKey,
   type ClientStartupBehavior,
   type ClientZoom,
-} from '../clientSettings';
+} from '../../clientSettings';
 import './client-settings.css';
 
 const MAX_USERS_OPTIONS = Array.from({ length: 10 }, (_, i) => ({

@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button, Slider, Switch } from '@douyinfe/semi-ui';
-import { createAudioContext } from '../audio/context';
-import rnnoiseWorkletUrl from '../audio/rnnoise/rnnoise-worklet.js?url';
-import rnnoiseWasmUrl from '../audio/rnnoise/rnnoise.wasm?url';
-import { loadRnnoiseModule, rnnoiseAssetSpec } from '../audio/rnnoise/loader.ts';
-import { RNNOISE_MANIFEST } from '../audio/rnnoise/manifest.ts';
-import { createMicInput, openMicStream, type MicInputGraph } from '../audio/mic-input.ts';
+import { createAudioContext } from '../../audio/context';
+import rnnoiseWorkletUrl from '../../audio/rnnoise/rnnoise-worklet.js?url';
+import rnnoiseWasmUrl from '../../audio/rnnoise/rnnoise.wasm?url';
+import { loadRnnoiseModule, rnnoiseAssetSpec } from '../../audio/rnnoise/loader.ts';
+import { RNNOISE_MANIFEST } from '../../audio/rnnoise/manifest.ts';
+import { createMicInput, openMicStream, type MicInputGraph } from '../../audio/mic-input.ts';
 import {
   classifyMicError,
   describeMicErrorCode,
@@ -18,8 +18,8 @@ import {
   type MicRuntimeStatus,
   type NoiseMode,
   type NoiseReport,
-} from '../audio/mic-processing.ts';
-import './settings-page.css';
+} from '../../audio/mic-processing.ts';
+import '../settings/settings-page.css';
 
 /** 试听默认音量：留足余量，避免一开就把扬声器推到啸叫。 */
 const DEFAULT_MONITOR_VOLUME = 0.25;

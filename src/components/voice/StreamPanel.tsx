@@ -7,7 +7,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import { IconVolume2, IconVolumnSilent } from '@douyinfe/semi-icons';
-import type { StreamState } from '../stream';
+import type { StreamState } from '../../stream';
 
 interface Props {
   stream: StreamState;

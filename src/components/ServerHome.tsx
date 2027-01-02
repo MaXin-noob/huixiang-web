@@ -53,8 +53,8 @@ import {
   IconShare,
   IconHistory,
 } from '@douyinfe/semi-icons';
-import StreamPanel from './StreamPanel';
-import LatencyChart from './LatencyChart';
+import StreamPanel from './voice/StreamPanel';
+import LatencyChart from './voice/LatencyChart';
 import { initialStreamState, LIVE_CLARITY_OPTIONS, type LiveClarity, type StreamState } from '../stream';
 import type { PingPoint, PingSample } from '../pingStats';
 import {
@@ -87,14 +87,14 @@ import {
 import { avatarColor, avatarSources, initial, resolveChatLines } from '../ui';
 import { gatewayUrl } from '../gatewayOrigin';
 import { convertShortcodes, isEmojiOnly, EMOJI_LIST } from '../emoji';
-import VolumePopover from './VolumePopover';
-import UserCard from './UserCard';
-import ChannelIcon from './ChannelIcon';
-import { useTransferSignal } from '../useTransferSignal';
-import FilesPanel from './FilesPanel';
-import FriendsPanel from './FriendsPanel';
-import ChatAttachment from './ChatAttachment';
-import SettingsPage from './SettingsPage';
+import VolumePopover from './voice/VolumePopover';
+import UserCard from './channel/UserCard';
+import ChannelIcon from './channel/ChannelIcon';
+import { useTransferSignal } from './files/useTransferSignal';
+import FilesPanel from './files/FilesPanel';
+import FriendsPanel from './chat/FriendsPanel';
+import ChatAttachment from './chat/ChatAttachment';
+import SettingsPage from './settings/SettingsPage';
 import { encodeAttachment, parseAttachment, encodeChannelPicture, parseChannelPicture, parseMyTsFile, type ChatAttachmentInfo } from '../chatAttach';
 import { formatBytes, uploadFile } from '../files';
 import { makeChannelIconPng } from '../iconImage';

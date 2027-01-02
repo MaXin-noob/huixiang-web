@@ -110,7 +110,7 @@ export function plugin(root) {
         if (match.original !== code) throw Error('待测源码已变化，请重新运行')
         return match.text
       }
-      if (file.endsWith('/src/components/MicTestPanel.tsx') || file.endsWith('/src/audio/devices.ts')) {
+      if (file.endsWith('/src/components/voice/MicTestPanel.tsx') || file.endsWith('/src/audio/devices.ts')) {
         // Never allow a settings preview to request a default microphone on the test origin.
         return code.replaceAll('md.getUserMedia(', '(() => Promise.reject(Error("测试页禁止试听")))(')
       }
