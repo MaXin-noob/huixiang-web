@@ -1,3 +1,8 @@
+import type { ChatHandlers } from "./contracts";
+import { DEFAULT_POKE_TEXT } from "../protocol";
+import { appendLine } from "../chatHistory";
+
+const MAX_CHAT = 300;
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Toast } from "@douyinfe/semi-ui";
 import { showError } from "../feedback";
@@ -245,7 +250,67 @@ export function useChatHistory(deps: UseChatHistoryDeps) {
     (clientId: number) => gatewayRef.current?.poke(clientId, pokeText.trim()),
     [gatewayRef, pokeText],
   );
+  const chatHandlers: ChatHandlers = {
+    onChat: (line) => {
+          setChat((prev) => [...prev, line].slice(-MAX_CHAT));
+          // 频道消息顺手落进本地库：以后进这个频道还能翻回来，哪怕当时不在这个频道
+          if (line.mode === 2 && line.channel > 0) {
+            const server = serverKey(stateRef.current?.address ?? '');
+            if (server) {
+              appendLine(server, line.channel, {
+                time: line.time,
+                from: line.from,
+                name: line.name,
+                uid: line.fromUid,
+                text: line.text,
+                avatar: line.avatar,
+                avatarName: line.avatarName,
+                myTeamSpeakAvatar: line.myTeamSpeakAvatar,
+              });
+            }
+          }
+          notifyMessage(line);
+        },
+    onHistory: (msg) => {
+          const s = stateRef.current;
+          if (!s || msg.channel !== s.ownChannel) return;
+          const server = serverKey(s.address);
+          const lines: ChatLine[] = msg.lines.map((l) => ({
+            t: 'chat',
+            channel: msg.channel,
+            mode: 2,
+            time: l.time,
+            from: l.from,
+            name: l.name,
+            fromUid: l.uid,
+            text: l.text,
+            avatar: l.avatar,
+            avatarName: l.avatarName,
+            myTeamSpeakAvatar: l.myTeamSpeakAvatar,
+          }));
+          if (lines.length) setHistoryLines((prev) => mergeLines(prev, lines));
+          moreRef.current.gateway = msg.more;
+          setHistoryMore(moreRef.current.local || msg.more);
+          if (server) for (const l of msg.lines) appendLine(server, msg.channel, l);
+        },
+    onPoke: (p) => {
+          const me = stateRef.current?.ownId ?? 0;
+          if (p.from && p.from === me) return;
+          const who = p.name || '有人';
+          // 对方写了自己的文案就把内容带上；默认那句（戳了你一下）不重复显示。
+          const custom = (p.msg ?? '').trim();
+          const suffix = custom && custom !== DEFAULT_POKE_TEXT ? `：${custom}` : '';
+          const title = `${who} 戳了戳你${suffix}`;
+          Toast.info(title);
+          if (notifyOnRef.current) {
+            const hidden = document.visibilityState === 'hidden' || !document.hasFocus();
+            if (hidden) showMessageNotice({ title, body: '', tag: `poke:${p.from}` });
+          }
+        },
+  };
+
   return {
+    chatHandlers,
     chat,
     setChat,
     setHistoryLines,

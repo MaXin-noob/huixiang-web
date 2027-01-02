@@ -33,7 +33,7 @@ const hooks = {
   'hooks/useVoice.ts': [
     ['const toggleInput = useCallback(async () => {', 'const toggleInput = useCallback(async () => { if (micRef.current) hx.mute();'],
   ],
-  'components/ServerHome.tsx': [
+  'components/channel/ChannelItem.tsx': [
     ['className={`sh-chan${selected', 'data-channel-id={channel.id} className={`sh-chan${selected'],
   ],
   'gateway.ts': [

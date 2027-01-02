@@ -18,21 +18,24 @@ import {
 import UserAvatar from './UserAvatar';
 import PeekGuard from './PeekGuard';
 
-interface Props {
+interface ConnectionProps {
   tokenNeeded: boolean;
   token: string;
   onTokenChange: (v: string) => void;
   connecting: boolean;
   error: string | null;
-  account: AccountState;
-  bookmarks: BookmarksMessage;
   onConnect: (opts: ConnectOptions) => void;
   onDismissError: () => void;
+  gatewayWakeAttempt: number;
+}
+interface AccountProps {
+  account: AccountState;
+  bookmarks: BookmarksMessage;
   onAccountLogin: (email: string, password: string, otp: string) => void;
   onAccountLogout: () => void;
   onAccountRefresh: () => void;
-  gatewayWakeAttempt: number;
 }
+interface Props { connection: ConnectionProps; account: AccountProps; }
 
 const inputStyle = { height: 48 };
 
@@ -149,7 +152,8 @@ let directAutoJoinDone = false;
 /** 两个页签：登录 myTeamSpeak 账号，或者干脆当游客 */
 type Mode = 'account' | 'guest';
 
-export default function ConnectPage({
+export default function ConnectPage(props: Props) {
+  const {
   tokenNeeded,
   token,
   onTokenChange,
@@ -163,7 +167,8 @@ export default function ConnectPage({
   onAccountLogout,
   onAccountRefresh,
   gatewayWakeAttempt,
-}: Props) {
+} = { ...props.connection, ...props.account };
+
   // 设置了构建期 VITE_DIRECT_SERVER 时，以它作为默认地址（非法值回退到普通流程）。
   const [address, setAddressState] = useState(() => (DIRECT_SERVER ? DIRECT_SERVER_RAW : lastAddress));
   const setAddress = (next: string) => {

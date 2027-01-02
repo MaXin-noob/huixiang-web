@@ -241,7 +241,8 @@ function appCallback(name, bindings) {
   const js = ts.transpileModule('const callback = ' + expression.getText(expression.getSourceFile()) + ';', {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.None },
   }).outputText;
-  return new Function(...Object.keys(bindings), js + '\nreturn callback;')(...Object.values(bindings));
+  const runtimeBindings = { ...bindings, commitState: next => { bindings.stateRef.current = next; bindings.setState(next); } };
+  return new Function(...Object.keys(runtimeBindings), js + '\nreturn callback;')(...Object.values(runtimeBindings));
 }
 
 function hasAppCallback(name) {

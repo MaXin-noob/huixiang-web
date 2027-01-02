@@ -27,13 +27,14 @@ export type UseRecoveryStateResult = ReturnType<typeof useRecoveryState>;
 type UseRecoveryDeps =
   Pick<UseRecoveryStateResult, "recovery" | "setRecoveryView"> &
   Pick<UseGatewayResult, "disconnect" | "doConnect" | "openGateway"> &
-  Pick<UseGatewayStateResult, "setError" | "lastCreds" | "gatewayRef" | "stateRef" | "presenceBaseline" | "setPresenceNotices" | "setFiles" | "setPersonDetails" | "setPing" | "setPingHistory" | "gwPingWindow" | "srvPingWindow" | "setState"> &
+  Pick<UseGatewayStateResult, "commitState" | "setError" | "lastCreds" | "gatewayRef" | "stateRef" | "presenceBaseline" | "setPresenceNotices" | "setFiles" | "setPersonDetails" | "setPing" | "setPingHistory" | "gwPingWindow" | "srvPingWindow" | "setState"> &
   Pick<UseAccountStateResult, "setAccount"> &
   Pick<UseVoiceResult, "micRef" | "micOp" | "micSequence" | "micWantedRef" | "micSwitchRef" | "pendingGainUnmuteRef" | "micVolumeMutedRef" | "setMicOn" | "setMicLevel" | "setPttHeld" | "setMicStatus" | "micProcessingRef" | "playerRef" | "talking" | "ensurePlayer" | "autoMicEnabledRef" | "restoreMicStateRef" | "startMic"> &
   Pick<UseStreamResult, "pendingLiveRef" | "liveNoticeRef" | "streamRef" | "setStreamState" | "setWebLive" | "bindStream">;
 
 export function useRecovery(deps: UseRecoveryDeps) {
   const {
+    commitState,
     recovery,
     setRecoveryView,
     disconnect,
@@ -140,8 +141,7 @@ export function useRecovery(deps: UseRecoveryDeps) {
         gwPingWindow.current.reset();
         srvPingWindow.current.reset();
         const frozen = { ...s, inputMuted: true, fileToken: '', avatarToken: '' };
-        stateRef.current = frozen;
-        setState(frozen);
+        commitState(frozen);
         return resume;
       },
       resume: (s, since, notice) => {
@@ -165,7 +165,7 @@ export function useRecovery(deps: UseRecoveryDeps) {
         }
       },
     };
-  }, [recovery, bindStream, openGateway, ensurePlayer, talking, startMic, setMicStatus, setRecoveryView, gatewayRef, lastCreds, setAccount, stateRef, micRef, micOp, micSequence, micWantedRef, micSwitchRef, pendingGainUnmuteRef, micVolumeMutedRef, setMicOn, setMicLevel, setPttHeld, micProcessingRef, playerRef, presenceBaseline, setPresenceNotices, pendingLiveRef, liveNoticeRef, streamRef, setStreamState, setWebLive, setFiles, setPersonDetails, setPing, setPingHistory, gwPingWindow, srvPingWindow, setState, setError, autoMicEnabledRef, restoreMicStateRef]);
+  }, [recovery, bindStream, openGateway, ensurePlayer, talking, startMic, setMicStatus, setRecoveryView, gatewayRef, lastCreds, setAccount, stateRef, micRef, micOp, micSequence, micWantedRef, micSwitchRef, pendingGainUnmuteRef, micVolumeMutedRef, setMicOn, setMicLevel, setPttHeld, micProcessingRef, playerRef, presenceBaseline, setPresenceNotices, pendingLiveRef, liveNoticeRef, streamRef, setStreamState, setWebLive, setFiles, setPersonDetails, setPing, setPingHistory, gwPingWindow, srvPingWindow, setState, setError, autoMicEnabledRef, restoreMicStateRef, commitState]);
 
   useEffect(() => {
     const wake = () => {

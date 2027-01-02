@@ -1,3 +1,5 @@
+import type { VoiceHandlers } from "./contracts";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Toast } from "@douyinfe/semi-ui";
 import { showError } from "../feedback";
@@ -67,16 +69,16 @@ function webCodecsUnsupportedTip(): string {
 }
 
 type UseVoiceDeps =
-  Pick<UseGatewayStateResult, "clientDetected" | "state" | "stateRef" | "gatewayRef" | "setState"> &
+  Pick<UseGatewayStateResult, "commitState" | "clientDetected" | "state" | "stateRef" | "gatewayRef"> &
   Pick<UseRecoveryStateResult, "recovery">;
 
 export function useVoice(deps: UseVoiceDeps) {
   const {
+    commitState,
     clientDetected,
     state,
     stateRef,
     gatewayRef,
-    setState,
     recovery,
   } = deps;
 
@@ -482,8 +484,7 @@ export function useVoice(deps: UseVoiceDeps) {
             if (micWantedRef.current && micGainRef.current > 0 && micVolumeMutedRef.current &&
                 s0?.inputMuted && gatewayRef.current === activeSwitch.gateway && gatewayRef.current.isOpen) {
               const st = { ...s0, inputMuted: false };
-              stateRef.current = st;
-              setState(st);
+              commitState(st);
               gatewayRef.current.setMuted(false, st.outputMuted);
               store.setMutePref(false, st.outputMuted);
               micVolumeMutedRef.current = false;
@@ -497,15 +498,13 @@ export function useVoice(deps: UseVoiceDeps) {
                 if (s0.inputMuted) {
                   gatewayRef.current?.setMuted(false, s0.outputMuted);
                   const st = { ...s0, inputMuted: false };
-                  stateRef.current = st;
-                  setState(st);
+                  commitState(st);
                   store.setMutePref(false, st.outputMuted);
                   micVolumeMutedRef.current = false;
                 }
               } else if (!s0.inputMuted) {
                 const st = { ...s0, inputMuted: true };
-                stateRef.current = st;
-                setState(st);
+                commitState(st);
                 gatewayRef.current?.setMuted(true, st.outputMuted);
                 store.setMutePref(true, st.outputMuted);
                 micVolumeMutedRef.current = true;
@@ -575,8 +574,7 @@ export function useVoice(deps: UseVoiceDeps) {
           gatewayRef.current?.setMuted(true, s1?.outputMuted ?? false);
           if (s1) {
             const st = { ...s1, inputMuted: true };
-            stateRef.current = st;
-            setState(st);
+            commitState(st);
             store.setMutePref(true, s1.outputMuted);
           }
           setMicStatus({ phase: 'failed', preferredMode, effectiveMode: null, reason: code, surface: 'call' });
@@ -584,7 +582,7 @@ export function useVoice(deps: UseVoiceDeps) {
         return { status: 'failed', code };
       }
     },
-    [stateRef, recovery.active, recovery.generation, gatewayRef, clientDetected, setMicStatus, loadRnnoiseForCall, setState],
+    [stateRef, recovery.active, recovery.generation, gatewayRef, clientDetected, setMicStatus, loadRnnoiseForCall, commitState],
   );
 
   const startMic = useCallback(
@@ -643,8 +641,7 @@ export function useVoice(deps: UseVoiceDeps) {
       pendingGainUnmuteRef.current = null;
       if (s && !s.inputMuted) {
         const st = { ...s, inputMuted: true };
-        stateRef.current = st;
-        setState(st);
+        commitState(st);
         gateway?.setMuted(true, st.outputMuted);
         store.setMutePref(true, st.outputMuted);
         micVolumeMutedRef.current = true;
@@ -654,13 +651,12 @@ export function useVoice(deps: UseVoiceDeps) {
     const wantMuted = g === 0 || !micRef.current;
     if (s && s.inputMuted !== wantMuted) {
       const st = { ...s, inputMuted: wantMuted };
-      stateRef.current = st;
-      setState(st);
+      commitState(st);
       gatewayRef.current?.setMuted(wantMuted, st.outputMuted);
       store.setMutePref(wantMuted, st.outputMuted);
       micVolumeMutedRef.current = wantMuted && g === 0;
     }
-  }, [gatewayRef, recovery, setState, stateRef]);
+  }, [commitState, gatewayRef, recovery, stateRef]);
 
   /** 扬声器总音量：改下行总线增益，立刻生效，并记住下次。 */
   const changeOutputGain = useCallback((v: number) => {
@@ -677,12 +673,11 @@ export function useVoice(deps: UseVoiceDeps) {
     const s = stateRef.current;
     if (s && s.outputMuted !== muted) {
       const st = { ...s, outputMuted: muted };
-      stateRef.current = st;
-      setState(st);
+      commitState(st);
       gatewayRef.current?.setMuted(st.inputMuted, muted);
       store.setMutePref(st.inputMuted, muted);
     }
-  }, [gatewayRef, setState, stateRef]);
+  }, [commitState, gatewayRef, stateRef]);
 
   /**
    * 切换麦克风设备：未开麦只保存偏好；开麦中停旧启新，保留开麦状态与语音设置。
@@ -795,8 +790,7 @@ export function useVoice(deps: UseVoiceDeps) {
         const latest = stateRef.current;
         if (latest && !latest.inputMuted) {
           const st = { ...latest, inputMuted: true };
-          stateRef.current = st;
-          setState(st);
+          commitState(st);
           gateway.setMuted(true, st.outputMuted);
           store.setMutePref(true, st.outputMuted);
         }
@@ -813,7 +807,7 @@ export function useVoice(deps: UseVoiceDeps) {
         if (pendingGainUnmuteRef.current === op) pendingGainUnmuteRef.current = null;
       }
     },
-    [clientDetected, gatewayRef, recovery.active, recovery.generation, setMicStatus, setState, startMicAttempt, stateRef],
+    [clientDetected, commitState, gatewayRef, recovery.active, recovery.generation, setMicStatus, startMicAttempt, stateRef],
   );
 
   /**
@@ -948,8 +942,7 @@ export function useVoice(deps: UseVoiceDeps) {
       gatewayRef.current?.setMuted(true, s?.outputMuted ?? false);
       if (s) {
         const st = { ...s, inputMuted: true };
-        stateRef.current = st;
-        setState(st);
+        commitState(st);
         store.setMutePref(true, st.outputMuted);
       }
       const failure: MicErrorCode = code === 'encoder-error' ? 'encoder-error' : 'processor-error';
@@ -962,7 +955,7 @@ export function useVoice(deps: UseVoiceDeps) {
       });
       showError(describeMicErrorCode(failure, preferred));
     },
-    [gatewayRef, recovery.active, recovery.generation, setMicStatus, setState, startMic, stateRef],
+    [commitState, gatewayRef, recovery.active, recovery.generation, setMicStatus, startMic, stateRef],
   );
 
   handleRuntimeMicErrorRef.current = (mic, code, message, codec, deviceId) => {
@@ -1040,10 +1033,9 @@ export function useVoice(deps: UseVoiceDeps) {
     gatewayRef.current?.setMuted(s.inputMuted, true);
     playerRef.current?.setMuted(true);
     const st = { ...s, outputMuted: true };
-    stateRef.current = st;
-    setState(st);
+    commitState(st);
     store.setMutePref(st.inputMuted, true);
-  }, [changeOutputGain, gatewayRef, setState, stateRef]);
+  }, [changeOutputGain, commitState, gatewayRef, stateRef]);
 
   const toggleInput = useCallback(async () => {
     if (recovery.active) return recovery.mute();
@@ -1065,15 +1057,14 @@ export function useVoice(deps: UseVoiceDeps) {
       gatewayRef.current?.setMuted(true, s?.outputMuted ?? false);
       if (s) {
         const st = { ...s, inputMuted: true };
-        stateRef.current = st;
-        setState(st);
+        commitState(st);
         // 记住「现在是闭麦」，下次短暂退出再进来照此恢复
         store.setMutePref(true, st.outputMuted);
       }
       return;
     }
     await startMic(false);
-  }, [recovery, micOn, startMic, setMicStatus, stateRef, gatewayRef, setState]);
+  }, [recovery, micOn, startMic, setMicStatus, stateRef, gatewayRef, commitState]);
 
   // 桌面客户端托盘/全局快捷键发来的命令，复用页面内同一套麦克风与按住说话逻辑。
   useEffect(() => {
@@ -1120,8 +1111,17 @@ export function useVoice(deps: UseVoiceDeps) {
     micRef.current?.stop();
     playerRef.current?.close();
   }, []);
+  const voiceHandlers: VoiceHandlers = {
+    onVoice: (codec, clientId, opus) => {
+          // 空帧是「说完了」：立刻熄灯，不用等超时。非空帧交给播放器按实际音量判断
+          if (opus.length === 0) talking.quiet(clientId);
+          playerRef.current?.play(clientId, codec, opus);
+        },
+  };
+
 
   return {
+    voiceHandlers,
     disposeVoice,
     micOn,
     setMicOn,

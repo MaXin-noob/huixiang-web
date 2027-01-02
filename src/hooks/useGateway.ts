@@ -1,3 +1,4 @@
+import type { AppHandlers } from "./contracts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Toast } from "@douyinfe/semi-ui";
 import { showError } from "../feedback";
@@ -5,12 +6,10 @@ import { Gateway, tokenRequired } from "../gateway";
 import { gatewayWsUrl } from "../gatewayOrigin";
 import { gatewayWakeText, runGatewayWake, withGatewayTimeout } from "../gatewayWake";
 import { appendPingPoint, PING_HISTORY_INTERVAL_MS, PingWindow, type PingPoint, type PingSample } from "../pingStats";
-import { accountNickname, DEFAULT_POKE_TEXT, emptyBookmarks, emptyCloud, emptyContacts, effectiveNickname, guestAccount, store, type ChannelCreate, type ChannelPatch, type ChatLine, type ConnectOptions, type FilesMessage, type Member, type PersonDetails, type ServerEvent, type State } from "../protocol";
-import { forgetAccount, rememberAccount } from "../account";
-import { appendLine, mergeLines, serverKey } from "../chatHistory";
+import { accountNickname, emptyBookmarks, emptyCloud, emptyContacts, effectiveNickname, guestAccount, store, type ChannelCreate, type ChannelPatch, type ConnectOptions, type FilesMessage, type Member, type PersonDetails, type ServerEvent, type State } from "../protocol";
+import { forgetAccount } from "../account";
 import { initialStreamState } from "../stream";
 import { buildShareUrl, decodeShare, encodeShare } from "../shareLink";
-import { showMessageNotice } from "../notify";
 import { getHuiXiangClient } from "../clientEnv";
 import { playJoinCue, playLeaveCue } from "../audio/cues";
 import { diffPresence, type PresenceBaseline } from "../presence";
@@ -22,7 +21,6 @@ import type { UseVoiceResult } from "./useVoice";
 import type { UseChatHistoryResult } from "./useChatHistory";
 import type { UseAccountStateResult } from "./useAccount";
 
-const MAX_CHAT = 300;
 
 export function useGatewayState() {
 
@@ -107,7 +105,12 @@ export function useGatewayState() {
 
   // 回调里要读最新状态，不能靠闭包
   const stateRef = useRef<State | null>(null);
+  const commitState = useCallback((next: State | null) => {
+    stateRef.current = next;
+    setState(next);
+  }, []);
   return {
+    commitState,
     clientDetected,
     tokenNeeded,
     setTokenNeeded,
@@ -154,15 +157,16 @@ export function useGatewayState() {
 export type UseGatewayStateResult = ReturnType<typeof useGatewayState>;
 
 type UseGatewayDeps =
-  Pick<UseGatewayStateResult, "stateRef" | "gwPingWindow" | "srvPingWindow" | "setPingHistory" | "setTokenNeeded" | "setTokenChecked" | "gatewayRef" | "guestConnectRef" | "setError" | "presenceBaseline" | "setState" | "setPersonDetails" | "setConnecting" | "setPing" | "presenceSeq" | "setPresenceNotices" | "setFiles" | "setServerEvents" | "gatewayWakingRef" | "gatewayWakeSeq" | "setGatewayWakeAttempt" | "tokenChecked" | "tokenNeeded" | "token" | "intent" | "lastCreds" | "setSessionKey" | "setToken"> &
+  Pick<UseGatewayStateResult, "commitState" | "stateRef" | "gwPingWindow" | "srvPingWindow" | "setPingHistory" | "setTokenNeeded" | "setTokenChecked" | "gatewayRef" | "guestConnectRef" | "setError" | "presenceBaseline" | "setState" | "setPersonDetails" | "setConnecting" | "setPing" | "presenceSeq" | "setPresenceNotices" | "setFiles" | "setServerEvents" | "gatewayWakingRef" | "gatewayWakeSeq" | "setGatewayWakeAttempt" | "tokenChecked" | "tokenNeeded" | "token" | "intent" | "lastCreds" | "setSessionKey" | "setToken"> &
   Pick<UseRecoveryStateResult, "recovery"> &
   Pick<UseStreamResult, "streamRef" | "setWebLive" | "setStreamState" | "bindStream" | "liveJoinTried" | "pendingLiveRef"> &
   Pick<UseVoiceResult, "disposeVoice" | "micRef" | "playerRef" | "outputGainRef" | "manualMuted" | "autoMicEnabledRef" | "restoreMicStateRef" | "startMic" | "talking" | "micOp" | "micSequence" | "micWantedRef" | "micSwitchRef" | "pendingGainUnmuteRef" | "micVolumeMutedRef" | "setMicOn" | "setMicLevel" | "setPttHeld" | "setMicStatus" | "micProcessingRef" | "ensurePlayer"> &
-  Pick<UseChatHistoryResult, "setChat" | "notifyMessage" | "setHistoryLines" | "moreRef" | "setHistoryMore" | "notifyOnRef"> &
+  Pick<UseChatHistoryResult, "setChat"> &
   Pick<UseAccountStateResult, "setAccount" | "setBookmarks" | "setFriends" | "setCloud" | "setCloudChat" | "setCloudNotice" | "account">;
 
-export function useGateway(deps: UseGatewayDeps) {
+export function useGateway(deps: UseGatewayDeps, handlers: React.MutableRefObject<AppHandlers | null>) {
   const {
+    commitState,
     stateRef,
     gwPingWindow,
     srvPingWindow,
@@ -220,11 +224,6 @@ export function useGateway(deps: UseGatewayDeps) {
     micProcessingRef,
     ensurePlayer,
     setChat,
-    notifyMessage,
-    setHistoryLines,
-    moreRef,
-    setHistoryMore,
-    notifyOnRef,
     setAccount,
     setBookmarks,
     setFriends,
@@ -312,8 +311,7 @@ export function useGateway(deps: UseGatewayDeps) {
           if (s.phase === 'idle') {
             if (s.error) setError(s.error);
             presenceBaseline.current = null;
-            stateRef.current = null;
-            setState(null);
+            commitState(null);
             setWebLive([]);
             setPersonDetails({});
             setConnecting(false);
@@ -363,8 +361,7 @@ export function useGateway(deps: UseGatewayDeps) {
           } else {
             presenceBaseline.current = null;
           }
-          stateRef.current = st;
-          setState(st);
+          commitState(st);
           setWebLive(st.webLive ?? []);
           if (st.phase === 'connected') {
             setConnecting(false);
@@ -400,91 +397,21 @@ export function useGateway(deps: UseGatewayDeps) {
           const sample = srvPingWindow.current.add(ms);
           setPing((p) => ({ ...p, server: sample }));
         },
-        onChat: (line) => {
-          setChat((prev) => [...prev, line].slice(-MAX_CHAT));
-          // 频道消息顺手落进本地库：以后进这个频道还能翻回来，哪怕当时不在这个频道
-          if (line.mode === 2 && line.channel > 0) {
-            const server = serverKey(stateRef.current?.address ?? '');
-            if (server) {
-              appendLine(server, line.channel, {
-                time: line.time,
-                from: line.from,
-                name: line.name,
-                uid: line.fromUid,
-                text: line.text,
-                avatar: line.avatar,
-                avatarName: line.avatarName,
-                myTeamSpeakAvatar: line.myTeamSpeakAvatar,
-              });
-            }
-          }
-          notifyMessage(line);
-        },
+        onChat: (...args) => handlers.current?.chat.onChat(...args),
         // 网关补回来的历史：只认当前频道，合并进历史那份（本地已经有的会去重）
-        onHistory: (msg) => {
-          const s = stateRef.current;
-          if (!s || msg.channel !== s.ownChannel) return;
-          const server = serverKey(s.address);
-          const lines: ChatLine[] = msg.lines.map((l) => ({
-            t: 'chat',
-            channel: msg.channel,
-            mode: 2,
-            time: l.time,
-            from: l.from,
-            name: l.name,
-            fromUid: l.uid,
-            text: l.text,
-            avatar: l.avatar,
-            avatarName: l.avatarName,
-            myTeamSpeakAvatar: l.myTeamSpeakAvatar,
-          }));
-          if (lines.length) setHistoryLines((prev) => mergeLines(prev, lines));
-          moreRef.current.gateway = msg.more;
-          setHistoryMore(moreRef.current.local || msg.more);
-          if (server) for (const l of msg.lines) appendLine(server, msg.channel, l);
-        },
+        onHistory: (...args) => handlers.current?.chat.onHistory(...args),
         onFiles: setFiles,
-        onAccount: (s) => {
-          if (gatewayRef.current !== self) return;
-          setAccount(s);
-          // 记住的登录已经失效（过期或被别的设备撤销）：顺手删掉 cookie，别每次开页都白试一次。
-          if (s.phase === 'guest' && s.error === 'MYTS_103') void forgetAccount();
-        },
-        onRemember: (resume) => void rememberAccount(resume),
-        onBookmarks: setBookmarks,
-        onContacts: setFriends,
-        onCloud: setCloud,
-        onCloudChat: (msg) => {
-          setCloudChat(msg);
-          setCloudNotice(msg.errorText ?? null);
-        },
-        onCloudMessage: (e) => {
-          setCloudChat((prev) =>
-            prev && prev.roomId === e.roomId
-              ? { ...prev, messages: [...prev.messages, e.message] }
-              : prev,
-          );
-        },
-        onCloudSend: (s) => setCloudNotice(s.ok ? null : s.errorText ?? '发送失败'),
-        onVoice: (codec, clientId, opus) => {
-          // 空帧是「说完了」：立刻熄灯，不用等超时。非空帧交给播放器按实际音量判断
-          if (opus.length === 0) talking.quiet(clientId);
-          playerRef.current?.play(clientId, codec, opus);
-        },
-        onStream: (e) => streamRef.current?.onEvent(e),
-        onWebLive: (e) => {
-          // 正在看的那个人下播了：自动收起画面，避免停在「连接失败」上
-          if (e.event === 'stopped' && streamRef.current?.watchingClient() === e.from) {
-            void streamRef.current?.stopWatch();
-          }
-          setWebLive((prev) => {
-            if (e.event === 'started') {
-              const rest = prev.filter((p) => p.from !== e.from);
-              return [...rest, { from: e.from, name: e.name ?? `成员 ${e.from}` }];
-            }
-            return prev.filter((p) => p.from !== e.from);
-          });
-        },
+        onAccount: (s) => { if (gatewayRef.current === self) handlers.current?.account.onAccount(s); },
+        onRemember: (...args) => handlers.current?.account.onRemember(...args),
+        onBookmarks: (...args) => handlers.current?.account.onBookmarks(...args),
+        onContacts: (...args) => handlers.current?.account.onContacts(...args),
+        onCloud: (...args) => handlers.current?.account.onCloud(...args),
+        onCloudChat: (...args) => handlers.current?.account.onCloudChat(...args),
+        onCloudMessage: (...args) => handlers.current?.account.onCloudMessage(...args),
+        onCloudSend: (...args) => handlers.current?.account.onCloudSend(...args),
+        onVoice: (...args) => handlers.current?.voice.onVoice(...args),
+        onStream: (...args) => handlers.current?.stream.onStream(...args),
+        onWebLive: (...args) => handlers.current?.stream.onWebLive(...args),
         onChanOp: (r) => {
           if (r.ok) Toast.success(`${r.label}成功`);
           else showError(`${r.label}失败：${r.error ?? '未知错误'}`);
@@ -494,20 +421,7 @@ export function useGateway(deps: UseGatewayDeps) {
         onServerEvents: (items) => setServerEvents(items.slice(-200)),
         onServerEvent: (e) => setServerEvents((prev) => [...prev, e].slice(-200)),
         // 有人戳了戳我：弹一条提示；页面不在前台时再补一条桌面通知（跟聊天消息同一套开关）。
-        onPoke: (p) => {
-          const me = stateRef.current?.ownId ?? 0;
-          if (p.from && p.from === me) return;
-          const who = p.name || '有人';
-          // 对方写了自己的文案就把内容带上；默认那句（戳了你一下）不重复显示。
-          const custom = (p.msg ?? '').trim();
-          const suffix = custom && custom !== DEFAULT_POKE_TEXT ? `：${custom}` : '';
-          const title = `${who} 戳了戳你${suffix}`;
-          Toast.info(title);
-          if (notifyOnRef.current) {
-            const hidden = document.visibilityState === 'hidden' || !document.hasFocus();
-            if (hidden) showMessageNotice({ title, body: '', tag: `poke:${p.from}` });
-          }
-        },
+        onPoke: (...args) => handlers.current?.chat.onPoke(...args),
         onClose: (code) => {
           if (!self || self !== gatewayRef.current) return;
           gatewayRef.current = null;
@@ -567,7 +481,7 @@ export function useGateway(deps: UseGatewayDeps) {
         throw e;
       }
     },
-    [gatewayRef, setFiles, setBookmarks, setFriends, setCloud, recovery, guestConnectRef, stateRef, setState, setWebLive, setError, presenceBaseline, setPersonDetails, setConnecting, srvPingWindow, setPing, setPingHistory, micRef, outputGainRef, presenceSeq, setPresenceNotices, playerRef, manualMuted, autoMicEnabledRef, restoreMicStateRef, startMic, gwPingWindow, setChat, notifyMessage, setHistoryLines, moreRef, setHistoryMore, setAccount, setCloudChat, setCloudNotice, talking, streamRef, setServerEvents, notifyOnRef, gatewayWakingRef],
+    [gatewayRef, setFiles, recovery, guestConnectRef, stateRef, commitState, setWebLive, setError, presenceBaseline, setPersonDetails, setConnecting, srvPingWindow, setPing, setPingHistory, micRef, outputGainRef, presenceSeq, setPresenceNotices, playerRef, manualMuted, autoMicEnabledRef, restoreMicStateRef, startMic, gwPingWindow, handlers, setServerEvents, gatewayWakingRef, streamRef, talking, setState, setChat, setAccount, setBookmarks, setFriends, setCloud, setCloudChat, setCloudNotice],
   );
 
   // 点登录 / 游客登录时给网关冷启动留窗口：open 失败或 15 秒没反应就隔 2.5 秒重开一次，
@@ -641,8 +555,7 @@ export function useGateway(deps: UseGatewayDeps) {
     // 只发 leave；WebSocket 留着，账号和云书签不用重新登录
     gatewayRef.current?.leave();
     presenceBaseline.current = null;
-    stateRef.current = null;
-    setState(null);
+    commitState(null);
     setChat([]);
     setFiles(null);
     setPersonDetails({});
@@ -651,7 +564,7 @@ export function useGateway(deps: UseGatewayDeps) {
     setPing({ gateway: null, server: null });
     setPingHistory([]);
     setConnecting(false);
-  }, [intent, recovery, micOp, micSequence, micWantedRef, micSwitchRef, pendingGainUnmuteRef, micVolumeMutedRef, lastCreds, gatewayRef, talking, streamRef, setStreamState, setWebLive, micRef, setMicOn, setMicLevel, setPttHeld, setMicStatus, micProcessingRef, presenceBaseline, stateRef, setState, setChat, setFiles, setPersonDetails, gwPingWindow, srvPingWindow, setPing, setPingHistory, setConnecting]);
+  }, [intent, recovery, micOp, micSequence, micWantedRef, micSwitchRef, pendingGainUnmuteRef, micVolumeMutedRef, lastCreds, gatewayRef, talking, streamRef, setStreamState, setWebLive, micRef, setMicOn, setMicLevel, setPttHeld, setMicStatus, micProcessingRef, presenceBaseline, commitState, setChat, setFiles, setPersonDetails, gwPingWindow, srvPingWindow, setPing, setPingHistory, setConnecting, stateRef]);
 
   const doConnect = useCallback(
     async (opts: ConnectOptions, useToken: string, muted = false) => {

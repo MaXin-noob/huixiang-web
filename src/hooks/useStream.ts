@@ -1,3 +1,5 @@
+import type { StreamHandlers } from "./contracts";
+
 import { useCallback, useEffect, useRef, useState } from "react";
 import { showError } from "../feedback";
 import { Gateway } from "../gateway";
@@ -158,7 +160,25 @@ export function useStream(deps: UseStreamDeps) {
   );
 
   const stopWatch = useCallback(() => streamRef.current?.stopWatch(), []);
+  const streamHandlers: StreamHandlers = {
+    onStream: (e) => streamRef.current?.onEvent(e),
+    onWebLive: (e) => {
+          // 正在看的那个人下播了：自动收起画面，避免停在「连接失败」上
+          if (e.event === 'stopped' && streamRef.current?.watchingClient() === e.from) {
+            void streamRef.current?.stopWatch();
+          }
+          setWebLive((prev) => {
+            if (e.event === 'started') {
+              const rest = prev.filter((p) => p.from !== e.from);
+              return [...rest, { from: e.from, name: e.name ?? `成员 ${e.from}` }];
+            }
+            return prev.filter((p) => p.from !== e.from);
+          });
+        },
+  };
+
   return {
+    streamHandlers,
     liveNotifyOn,
     liveNoticeRef,
     pendingLiveRef,

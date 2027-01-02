@@ -1,3 +1,5 @@
+import type { AccountHandlers } from "./contracts";
+import { rememberAccount } from "../account";
 import { useCallback, useState } from "react";
 import { Toast } from "@douyinfe/semi-ui";
 import { showError } from "../feedback";
@@ -21,7 +23,32 @@ export function useAccountState() {
   const [cloudChat, setCloudChat] = useState<CloudChat | null>(null);
 
   const [cloudNotice, setCloudNotice] = useState<string | null>(null);
+  const accountHandlers: AccountHandlers = {
+    onAccount: (s) => {
+          setAccount(s);
+          // 记住的登录已经失效（过期或被别的设备撤销）：顺手删掉 cookie，别每次开页都白试一次。
+          if (s.phase === 'guest' && s.error === 'MYTS_103') void forgetAccount();
+        },
+    onRemember: (resume) => void rememberAccount(resume),
+    onBookmarks: setBookmarks,
+    onContacts: setFriends,
+    onCloud: setCloud,
+    onCloudChat: (msg) => {
+          setCloudChat(msg);
+          setCloudNotice(msg.errorText ?? null);
+        },
+    onCloudMessage: (e) => {
+          setCloudChat((prev) =>
+            prev && prev.roomId === e.roomId
+              ? { ...prev, messages: [...prev.messages, e.message] }
+              : prev,
+          );
+        },
+    onCloudSend: (s) => setCloudNotice(s.ok ? null : s.errorText ?? '发送失败'),
+  };
+
   return {
+    accountHandlers,
     account,
     setAccount,
     bookmarks,

@@ -102,7 +102,7 @@ test('S28 仅专用开发环境加载探针，检查采集、静音、接收和�
   assert.match(input,/catch\(hx\.unavailable\)/)
   assert.match(code['gateway.ts'],/hx\.allow\(\)/)
   assert.match(code['gateway.ts'],/hx\.connect\(opts\)/)
-  assert.match(code['ServerHome.tsx'],/data-channel-id/)
+  assert.match(code['ChannelItem.tsx'],/data-channel-id/)
   assert.match(code['player.ts'],/hx\.gain/)
   for (const method of ['receive','decoded','scheduled','played','skipped']) assert.ok(code['player.ts'].includes('hx.'+method+'('))
   assert.match(code['context.ts'],/hx\.context/)

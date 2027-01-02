@@ -1,4 +1,5 @@
-import { useMemo } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
+import type { AppHandlers } from "./hooks/contracts";
 import "./recovery.css";
 import { notifySupported } from "./notify";
 import ConnectPage from "./components/ConnectPage";
@@ -12,13 +13,14 @@ import { useVoice, RNNOISE_ENABLED } from "./hooks/useVoice";
 import { useStream } from "./hooks/useStream";
 
 export default function App() {
+  const handlers = useRef<AppHandlers | null>(null);
   const gatewayState = useGatewayState();
   const recoveryState = useRecoveryState();
   const accountState = useAccountState();
   const chatHistory = useChatHistory({ ...gatewayState, ...recoveryState });
   const voice = useVoice({ ...gatewayState, ...recoveryState });
   const stream = useStream({ ...gatewayState, ...recoveryState });
-  const gateway = useGateway({ ...gatewayState, ...recoveryState, ...stream, ...voice, ...chatHistory, ...accountState });
+  const gateway = useGateway({ ...gatewayState, ...recoveryState, ...stream, ...voice, ...chatHistory, ...accountState }, handlers);
   const accountActions = useAccount({ ...gatewayState, ...accountState, ...gateway, ...recoveryState });
   const recoveryActions = useRecovery({ ...recoveryState, ...gateway, ...gatewayState, ...accountState, ...voice, ...stream });
   const { recoveryView, recovery } = recoveryState;
@@ -31,128 +33,159 @@ export default function App() {
   const { streamState, webLive, liveNotifyOn, toggleLiveNotify, shareScreen, shareLive, stopShare, mountVolc, watchStream, stopWatch } = stream;
   const { joinChannel, reconnectSame } = recoveryActions;
 
+  useLayoutEffect(() => {
+    handlers.current = {
+      account: accountState.accountHandlers,
+      chat: chatHistory.chatHandlers,
+      voice: voice.voiceHandlers,
+      stream: stream.streamHandlers,
+    };
+    return () => { handlers.current = null; };
+  });
+
   const connected = !recoveryView && state?.phase === 'connected';
 
   const content = useMemo(() => {
     if (!state) {
       return (
         <ConnectPage
-          tokenNeeded={tokenNeeded}
-          token={token}
-          onTokenChange={setToken}
-          connecting={connecting}
-          error={error}
-          account={account}
-          bookmarks={bookmarks}
-          onConnect={connect}
-          onDismissError={() => setError(null)}
-          onAccountLogin={accountLogin}
-          onAccountLogout={accountLogout}
-          onAccountRefresh={accountRefresh}
-          gatewayWakeAttempt={gatewayWakeAttempt}
-        />
+
+        connection={{
+          tokenNeeded,
+          token,
+          onTokenChange: setToken,
+          connecting,
+          error,
+          onConnect: connect,
+          onDismissError: () => setError(null),
+          gatewayWakeAttempt,
+        }}
+        account={{
+          account,
+          bookmarks,
+          onAccountLogin: accountLogin,
+          onAccountLogout: accountLogout,
+          onAccountRefresh: accountRefresh,
+        }}
+      />
       );
     }
     return (
       <ServerHome
         key={sessionKey}
-        recovering={!!recoveryView}
         state={state}
-        chat={visibleChat}
-        allChat={chat}
-        chatMore={historyMore}
-        chatBusy={historyBusy}
-        onLoadMoreChat={loadMoreHistory}
-        files={files}
-        fileToken={state.fileToken ?? ''}
-        avatarToken={state.avatarToken ?? ''}
-        account={account}
-        friends={friends}
-        cloud={cloud}
-        cloudChat={cloudChat}
-        cloudNotice={cloudNotice}
-        onCloudConnect={cloudConnect}
-        onCloudDisconnect={cloudDisconnect}
-        onCloudOpen={cloudOpen}
-        onCloudSend={cloudSendTo}
-        onCloudHistory={cloudLoadHistory}
-        onDismissCloudNotice={() => setCloudNotice(null)}
-        onAccountLogout={accountLogout}
-        onAccountRefresh={accountRefresh}
-        onAvatarChange={changeAccountAvatar}
-        onAvatarRemove={removeAccountAvatarNow}
-        pingTotal={pingTotal}
-        pingHistory={pingHistory}
-        micOn={micOn}
-        micLevel={micLevel}
-        micGain={micGain}
-        outputGain={outputGain}
-        micDeviceId={micDeviceId}
-        outputDeviceId={outputDeviceId}
-        outputDeviceSupported={outputDeviceSupported}
-        volumes={volumes}
-        talkingIds={voiceTalking}
-        ownTalking={ownTalking}
-        micMode={micMode}
-        micProcessing={micProcessing}
-        micStatus={micStatus}
-        rnnoiseEnabled={RNNOISE_ENABLED}
-        onMicRetry={retryMic}
-        autoMicEnabled={autoMicEnabled}
-        restoreMicState={restoreMicState}
-        onAutoMicEnabledChange={setAutoMicEnabled}
-        onRestoreMicStateChange={setRestoreMicState}
-        pttHeld={pttHeld}
-        audioReady={audioReady}
-        stream={streamState}
-        webLive={webLive}
-        notifyOn={notifyOn}
-        notifySupported={notifySupported()}
-        notifyPermissionState={notifyPermissionState}
-        onToggleNotify={toggleNotify}
-        liveNotifyOn={liveNotifyOn}
-        onToggleLiveNotify={toggleLiveNotify}
-        away={state.away}
-        awayMessage={state.awayMessage}
-        onToggleAway={toggleAway}
-        onSetAwayMessage={setAwayMessage}
-        onMicMode={setMicMode}
-        onMicProcessingChange={changeMicProcessing}
-        onPttHold={holdPtt}
-        onJoinChannel={joinChannel}
-        onSay={say}
-        onRename={rename}
-        onPrivately={sayTo}
-        onListFiles={listFiles}
-        onMicGain={changeMicGain}
-        onOutputGain={changeOutputGain}
-        onMicDeviceChange={changeMicDevice}
-        onOutputDeviceChange={changeOutputDevice}
-        onMemberVolume={changeMemberVolume}
-        onToggleInput={toggleInput}
-        onToggleOutput={toggleOutput}
-        onDisconnect={disconnect}
-        onShareLink={makeShareLink}
-        onReconnect={reconnectSame}
-        onShareScreen={shareScreen}
-        onShareLive={shareLive}
-        onStopShare={stopShare}
-        onVolcMount={mountVolc}
-        onWatch={watchStream}
-        onStopWatch={stopWatch}
-        onCreateChannel={createChannel}
-        onEditChannel={editChannel}
-        onDeleteChannel={deleteChannel}
-        onKickMember={kickMember}
-        onKickFromChannel={kickFromChannel}
-        onBanMember={banMember}
-        personDetails={personDetails}
-        onPerson={requestPerson}
-        serverEvents={serverEvents}
-        onRequestEvents={requestServerEvents}
-        onPoke={poke}
-        pokeText={pokeText}
-        onPokeText={setPokeText}
+        recovery={{
+          recovering: !!recoveryView,
+          onReconnect: reconnectSame,
+        }}
+        chat={{
+          chat: visibleChat,
+          allChat: chat,
+          chatMore: historyMore,
+          chatBusy: historyBusy,
+          onLoadMoreChat: loadMoreHistory,
+          notifyOn,
+          notifySupported: notifySupported(),
+          notifyPermissionState,
+          onToggleNotify: toggleNotify,
+          onSay: say,
+          onPrivately: sayTo,
+          pokeText,
+          onPokeText: setPokeText,
+        }}
+        files={{
+          files,
+          fileToken: state.fileToken ?? '',
+          onListFiles: listFiles,
+        }}
+        server={{
+          avatarToken: state.avatarToken ?? '',
+          pingTotal,
+          pingHistory,
+          away: state.away,
+          awayMessage: state.awayMessage,
+          onToggleAway: toggleAway,
+          onSetAwayMessage: setAwayMessage,
+          onRename: rename,
+          onDisconnect: disconnect,
+          onShareLink: makeShareLink,
+          serverEvents,
+          onRequestEvents: requestServerEvents,
+        }}
+        account={{
+          account,
+          friends,
+          cloud,
+          cloudChat,
+          cloudNotice,
+          onCloudConnect: cloudConnect,
+          onCloudDisconnect: cloudDisconnect,
+          onCloudOpen: cloudOpen,
+          onCloudSend: cloudSendTo,
+          onCloudHistory: cloudLoadHistory,
+          onDismissCloudNotice: () => setCloudNotice(null),
+          onAccountLogout: accountLogout,
+          onAccountRefresh: accountRefresh,
+          onAvatarChange: changeAccountAvatar,
+          onAvatarRemove: removeAccountAvatarNow,
+        }}
+        voice={{
+          micOn,
+          micLevel,
+          micGain,
+          outputGain,
+          micDeviceId,
+          outputDeviceId,
+          outputDeviceSupported,
+          volumes,
+          talkingIds: voiceTalking,
+          ownTalking,
+          micMode,
+          micProcessing,
+          micStatus,
+          rnnoiseEnabled: RNNOISE_ENABLED,
+          onMicRetry: retryMic,
+          autoMicEnabled,
+          restoreMicState,
+          onAutoMicEnabledChange: setAutoMicEnabled,
+          onRestoreMicStateChange: setRestoreMicState,
+          pttHeld,
+          audioReady,
+          onMicMode: setMicMode,
+          onMicProcessingChange: changeMicProcessing,
+          onPttHold: holdPtt,
+          onMicGain: changeMicGain,
+          onOutputGain: changeOutputGain,
+          onMicDeviceChange: changeMicDevice,
+          onOutputDeviceChange: changeOutputDevice,
+          onMemberVolume: changeMemberVolume,
+          onToggleInput: toggleInput,
+          onToggleOutput: toggleOutput,
+        }}
+        stream={{
+          stream: streamState,
+          webLive,
+          liveNotifyOn,
+          onToggleLiveNotify: toggleLiveNotify,
+          onShareScreen: shareScreen,
+          onShareLive: shareLive,
+          onStopShare: stopShare,
+          onVolcMount: mountVolc,
+          onWatch: watchStream,
+          onStopWatch: stopWatch,
+        }}
+        channel={{
+          onJoinChannel: joinChannel,
+          onCreateChannel: createChannel,
+          onEditChannel: editChannel,
+          onDeleteChannel: deleteChannel,
+          onKickMember: kickMember,
+          onKickFromChannel: kickFromChannel,
+          onBanMember: banMember,
+          personDetails,
+          onPerson: requestPerson,
+          onPoke: poke,
+        }}
       />
     );
   }, [state, sessionKey, recoveryView, visibleChat, chat, historyMore, historyBusy, loadMoreHistory, files, account, friends, cloud, cloudChat, cloudNotice, cloudConnect, cloudDisconnect, cloudOpen, cloudSendTo, cloudLoadHistory, accountLogout, accountRefresh, changeAccountAvatar, removeAccountAvatarNow, pingTotal, pingHistory, micOn, micLevel, micGain, outputGain, micDeviceId, outputDeviceId, outputDeviceSupported, volumes, voiceTalking, ownTalking, micMode, micProcessing, micStatus, retryMic, autoMicEnabled, restoreMicState, setAutoMicEnabled, setRestoreMicState, pttHeld, audioReady, streamState, webLive, notifyOn, notifyPermissionState, toggleNotify, liveNotifyOn, toggleLiveNotify, toggleAway, setAwayMessage, setMicMode, changeMicProcessing, holdPtt, joinChannel, say, rename, sayTo, listFiles, changeMicGain, changeOutputGain, changeMicDevice, changeOutputDevice, changeMemberVolume, toggleInput, toggleOutput, disconnect, makeShareLink, reconnectSame, shareScreen, shareLive, stopShare, mountVolc, watchStream, stopWatch, createChannel, editChannel, deleteChannel, kickMember, kickFromChannel, banMember, personDetails, requestPerson, serverEvents, requestServerEvents, poke, pokeText, setPokeText, tokenNeeded, token, setToken, connecting, error, bookmarks, connect, accountLogin, gatewayWakeAttempt, setError, setCloudNotice]);
